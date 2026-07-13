@@ -3,7 +3,7 @@
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -49,14 +49,22 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                let app = tray.app_handle();
-                hotkeys::show_panel(app);
+            // Windows tray often delivers only Down (not Up). Accept any left click.
+            let should_show = match &event {
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    ..
+                }
+                | TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                } => true,
+                _ => false,
+            };
+            if should_show {
+                let app = tray.app_handle().clone();
+                eprintln!("[FuGuang/浮光] 托盘左键 → 显示面板");
+                hotkeys::show_panel(&app);
             }
         })
         .build(app)

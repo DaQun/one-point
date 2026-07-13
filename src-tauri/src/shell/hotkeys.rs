@@ -21,17 +21,25 @@ fn to_shortcut(mods: Modifiers, code: Code) -> Shortcut {
 }
 
 /// Show main window, focus, and navigate frontend to panel view.
+///
+/// Windows tray clicks often fail to transfer foreground; we unminimize,
+/// pin always-on-top, then focus so the panel is actually visible.
 pub fn show_panel(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
         let _ = w.show();
+        let _ = w.set_always_on_top(true);
         let _ = w.set_focus();
         let _ = app.emit("navigate", serde_json::json!({ "view": "panel" }));
+    } else {
+        eprintln!("[FuGuang/浮光] show_panel: 未找到 main 窗口");
     }
 }
 
 /// Hide main launcher panel.
 pub fn hide_panel(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_always_on_top(false);
         let _ = w.hide();
     }
 }
@@ -39,7 +47,9 @@ pub fn hide_panel(app: &AppHandle) {
 /// Show+focus main window without forcing panel view (for action UIs).
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
         let _ = w.show();
+        let _ = w.set_always_on_top(true);
         let _ = w.set_focus();
     }
 }

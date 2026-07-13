@@ -73,33 +73,34 @@ function MainApp() {
     };
   }, []);
 
-  // Launcher polish: hide main panel when it loses focus (panel view only).
-  // Debounce blur-hide so startup show / brief focus glitches do not instantly hide.
-  // BindWizard sets suppressBlurHide so native file dialogs keep the panel.
+  // Hide panel on blur only after the window has actually been focused once.
+  // Tray clicks often show the window without transferring focus; without this
+  // guard the panel is shown and immediately auto-hidden (looks like "no reaction").
   useEffect(() => {
     if (view !== "panel") return;
     let cancelled = false;
     let hideTimer: number | undefined;
     let unlisten: (() => void) | undefined;
+    let hadFocus = false;
     const win = getCurrentWindow();
-    // Grace period after mount: do not auto-hide for the first 2s.
-    const armedAt = Date.now() + 2000;
     win.onFocusChanged(({ payload: focused }) => {
       if (cancelled) return;
       if (focused) {
+        hadFocus = true;
         if (hideTimer !== undefined) {
           window.clearTimeout(hideTimer);
           hideTimer = undefined;
         }
         return;
       }
+      if (!hadFocus) return;
       if (suppressBlurHideRef.current) return;
-      if (Date.now() < armedAt) return;
       if (hideTimer !== undefined) window.clearTimeout(hideTimer);
       hideTimer = window.setTimeout(() => {
-        if (cancelled || suppressBlurHideRef.current) return;
+        if (cancelled || suppressBlurHideRef.current || !hadFocus) return;
+        hadFocus = false;
         void invoke("hide_panel").catch((err) => console.error("hide_panel on blur", err));
-      }, 400);
+      }, 250);
     }).then((fn) => {
       if (cancelled) {
         fn();
