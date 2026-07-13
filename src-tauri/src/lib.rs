@@ -126,6 +126,7 @@ pub fn run() {
             commands::launch_cmd::execute_binding,
             commands::launch_cmd::execute_action,
             commands::hotkey_cmd::reregister_hotkeys,
+            commands::hotkey_cmd::unregister_all_hotkeys,
             commands::hotkey_cmd::set_hotkeys,
             commands::hotkey_cmd::hide_panel,
             commands::hotkey_cmd::show_panel,

@@ -16,6 +16,13 @@ pub fn reregister_hotkeys(app: AppHandle, state: State<'_, AppState>) -> Result<
     HotkeyManager::register_all(&app, &config)
 }
 
+/// Temporarily clear OS hotkey registrations (e.g. while settings is recording keys).
+#[tauri::command]
+pub fn unregister_all_hotkeys(app: AppHandle) -> Result<(), String> {
+    HotkeyManager::unregister_all(&app);
+    Ok(())
+}
+
 /// Update summon / direct_modifier, re-register, and persist.
 ///
 /// On registration failure: restore previous config in memory, re-register old

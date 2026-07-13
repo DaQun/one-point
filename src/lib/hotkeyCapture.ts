@@ -34,21 +34,11 @@ export function codeToKeyToken(code: string, key: string): string | null {
 
   if (/^Key[A-Z]$/.test(code)) return code.slice(3);
   if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^Numpad[0-9]$/.test(code)) return code.slice(6);
   if (/^F([1-9]|1[0-2])$/.test(code)) return code;
 
   // Pure modifier keys — not a final key for a combo.
-  if (
-    code === "ControlLeft" ||
-    code === "ControlRight" ||
-    code === "AltLeft" ||
-    code === "AltRight" ||
-    code === "ShiftLeft" ||
-    code === "ShiftRight" ||
-    code === "MetaLeft" ||
-    code === "MetaRight" ||
-    code === "OSLeft" ||
-    code === "OSRight"
-  ) {
+  if (isModifierCode(code) || isModifierKey(key)) {
     return null;
   }
 
@@ -59,45 +49,93 @@ export function codeToKeyToken(code: string, key: string): string | null {
   return null;
 }
 
+function isModifierCode(code: string): boolean {
+  return (
+    code === "ControlLeft" ||
+    code === "ControlRight" ||
+    code === "AltLeft" ||
+    code === "AltRight" ||
+    code === "ShiftLeft" ||
+    code === "ShiftRight" ||
+    code === "MetaLeft" ||
+    code === "MetaRight" ||
+    code === "OSLeft" ||
+    code === "OSRight"
+  );
+}
+
+function isModifierKey(key: string): boolean {
+  const k = key.toLowerCase();
+  return (
+    k === "control" ||
+    k === "ctrl" ||
+    k === "alt" ||
+    k === "shift" ||
+    k === "meta" ||
+    k === "os"
+  );
+}
+
 /** Full combo e.g. Ctrl+Alt+Space. Returns null while only modifiers are held. */
 export function eventToHotkeyString(e: KeyboardEvent): string | null {
   const keyToken = codeToKeyToken(e.code, e.key);
   if (!keyToken) return null;
 
   const mods: string[] = [];
-  if (e.ctrlKey) mods.push("Ctrl");
-  if (e.altKey) mods.push("Alt");
-  if (e.shiftKey) mods.push("Shift");
-  if (e.metaKey) mods.push("Super");
+  // Prefer getModifierState when available (more reliable on some WebViews).
+  const ctrl = e.ctrlKey || e.getModifierState?.("Control") === true;
+  const alt = e.altKey || e.getModifierState?.("Alt") === true;
+  const shift = e.shiftKey || e.getModifierState?.("Shift") === true;
+  const meta = e.metaKey || e.getModifierState?.("Meta") === true;
+
+  if (ctrl) mods.push("Ctrl");
+  if (alt) mods.push("Alt");
+  if (shift) mods.push("Shift");
+  if (meta) mods.push("Super");
 
   return [...mods, keyToken].join("+");
 }
 
-/** Single modifier only: Ctrl / Alt / Shift / Super. */
+/**
+ * Single modifier only: Ctrl / Alt / Shift / Super.
+ * Handles bare modifier keydown (key === "Control") and getModifierState.
+ */
 export function eventToModifierString(e: KeyboardEvent): string | null {
   const code = e.code;
-  if (code === "ControlLeft" || code === "ControlRight" || e.key === "Control") {
-    return "Ctrl";
-  }
-  if (code === "AltLeft" || code === "AltRight" || e.key === "Alt") {
-    return "Alt";
-  }
-  if (code === "ShiftLeft" || code === "ShiftRight" || e.key === "Shift") {
-    return "Shift";
-  }
+  const key = e.key;
+
+  // Primary: which physical key was pressed.
+  if (code === "ControlLeft" || code === "ControlRight") return "Ctrl";
+  if (code === "AltLeft" || code === "AltRight") return "Alt";
+  if (code === "ShiftLeft" || code === "ShiftRight") return "Shift";
   if (
     code === "MetaLeft" ||
     code === "MetaRight" ||
     code === "OSLeft" ||
-    code === "OSRight" ||
-    e.key === "Meta"
+    code === "OSRight"
   ) {
     return "Super";
   }
-  // Also accept combo with only one mod pressed as choosing that mod
-  if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) return "Ctrl";
-  if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) return "Alt";
-  if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) return "Shift";
-  if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) return "Super";
+
+  // key name (locale / browser differences)
+  const k = key.toLowerCase();
+  if (k === "control" || k === "ctrl") return "Ctrl";
+  if (k === "alt") return "Alt";
+  if (k === "shift") return "Shift";
+  if (k === "meta" || k === "os") return "Super";
+
+  // Fallback: only one modifier is "down" in the event flags.
+  const ctrl = e.ctrlKey || e.getModifierState?.("Control") === true;
+  const alt = e.altKey || e.getModifierState?.("Alt") === true;
+  const shift = e.shiftKey || e.getModifierState?.("Shift") === true;
+  const meta = e.metaKey || e.getModifierState?.("Meta") === true;
+  const n = [ctrl, alt, shift, meta].filter(Boolean).length;
+  if (n === 1) {
+    if (ctrl) return "Ctrl";
+    if (alt) return "Alt";
+    if (shift) return "Shift";
+    if (meta) return "Super";
+  }
+
   return null;
 }

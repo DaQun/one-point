@@ -103,26 +103,31 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   const applyHotkeys = useCallback(
     async (nextSummon: string, nextMod: string) => {
+      const s = nextSummon.trim();
+      const m = nextMod.trim();
+      // Optimistic UI: always show what the user pressed first.
+      setSummon(s);
+      setDirectModifier(m);
       setBusy(true);
       setError(null);
       setStatus(null);
       try {
         await invoke("set_hotkeys", {
-          summon: nextSummon.trim(),
-          directModifier: nextMod.trim(),
+          summon: s,
+          directModifier: m,
         });
-        setSummon(nextSummon.trim());
-        setDirectModifier(nextMod.trim());
         setConfig((c) => ({
           ...c,
           hotkeys: {
-            summon: nextSummon.trim(),
-            direct_modifier: nextMod.trim(),
+            summon: s,
+            direct_modifier: m,
           },
         }));
-        setStatus("热键已应用并重新注册");
+        setStatus(`已设为 ${s} / 修饰键 ${m}`);
       } catch (e) {
-        setError(errMsg(e));
+        setError(
+          `${errMsg(e)}（界面已显示为 ${s} / ${m}，可改绑冲突键后点「重新注册热键」）`,
+        );
       } finally {
         setBusy(false);
       }
@@ -134,6 +139,11 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   useEffect(() => {
     if (!capturing) return;
 
+    // Pause OS global hotkeys so they don't swallow Ctrl/Alt/Space while recording.
+    void invoke("unregister_all_hotkeys").catch(() => {
+      /* ignore */
+    });
+
     const onKeyDown = (e: KeyboardEvent) => {
       // Escape cancels capture without changing value.
       if (e.key === "Escape") {
@@ -141,6 +151,9 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         e.stopPropagation();
         setCapturing(null);
         setStatus("已取消录制");
+        void invoke("reregister_hotkeys").catch(() => {
+          /* ignore */
+        });
         return;
       }
 
@@ -149,7 +162,11 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
       if (captureRef.current === "summon") {
         const combo = eventToHotkeyString(e);
-        if (!combo) return; // still holding only modifiers
+        if (!combo) {
+          // Holding only Ctrl/Alt/… — wait for the non-modifier key.
+          setStatus(`已按下修饰键，请再按主键（如 Space、A）…`);
+          return;
+        }
         setCapturing(null);
         void applyHotkeys(combo, directModifier);
         return;
@@ -157,14 +174,27 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
       if (captureRef.current === "directMod") {
         const mod = eventToModifierString(e);
-        if (!mod) return;
+        if (!mod) {
+          setStatus("请按下 Ctrl / Alt / Shift / Win 其中一个修饰键");
+          return;
+        }
         setCapturing(null);
+        // Immediate visual feedback even before invoke returns.
+        setDirectModifier(mod);
         void applyHotkeys(summon, mod);
       }
     };
 
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      // If user leaves capture without finishing, restore hotkeys.
+      if (captureRef.current) {
+        void invoke("reregister_hotkeys").catch(() => {
+          /* ignore */
+        });
+      }
+    };
   }, [capturing, applyHotkeys, summon, directModifier]);
 
   const onThemeChange = async (value: string) => {
@@ -341,13 +371,19 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
               className={`hotkey-capture${capturing === "summon" ? " is-listening" : ""}`}
               onClick={() => {
                 setError(null);
-                setStatus(null);
+                setStatus(
+                  capturing === "summon"
+                    ? null
+                    : "正在录制唤起键：先按住 Ctrl/Alt…，再按 Space 等主键",
+                );
                 setCapturing((c) => (c === "summon" ? null : "summon"));
               }}
             >
               {capturing === "summon" ? "请按下组合键…（Esc 取消）" : summon || "点击后按下组合键"}
             </button>
-            <p className="settings-hint">点击上方区域，再按下例如 Ctrl+Space</p>
+            <p className="settings-hint">
+              点击后录制：例如按住 <kbd>Ctrl</kbd> 再按 <kbd>Space</kbd>（不要手动输入文字）
+            </p>
           </div>
           <div className="settings-field">
             <label>直达修饰键</label>
@@ -356,16 +392,21 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
               className={`hotkey-capture${capturing === "directMod" ? " is-listening" : ""}`}
               onClick={() => {
                 setError(null);
-                setStatus(null);
+                setStatus(
+                  capturing === "directMod"
+                    ? null
+                    : "正在录制修饰键：只按一下 Ctrl 或 Alt 或 Shift 或 Win",
+                );
                 setCapturing((c) => (c === "directMod" ? null : "directMod"));
               }}
             >
               {capturing === "directMod"
-                ? "请按下修饰键…（Esc 取消）"
-                : directModifier || "点击后按下 Ctrl / Alt / Shift"}
+                ? "请按下 Ctrl / Alt / Shift / Win…（Esc 取消）"
+                : directModifier || "点击后按下修饰键"}
             </button>
             <p className="settings-hint">
-              与绑定键组合直达，例如修饰键为 Ctrl 时按 Ctrl+C 触发 C 位绑定
+              只按一个修饰键即可。例如显示 <strong>Ctrl</strong> 时，绑定在 C 上的操作用 Ctrl+C
+              直达
             </p>
           </div>
           <div className="settings-actions">
