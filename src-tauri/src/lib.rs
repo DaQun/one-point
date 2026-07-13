@@ -34,6 +34,11 @@ pub fn run() {
             commands::config_cmd::save_config,
             commands::config_cmd::export_config,
             commands::config_cmd::import_config,
+            commands::bind_cmd::set_binding,
+            commands::bind_cmd::remove_binding,
+            commands::bind_cmd::swap_bindings,
+            commands::launch_cmd::execute_binding,
+            commands::launch_cmd::execute_action,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

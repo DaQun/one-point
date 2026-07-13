@@ -123,6 +123,47 @@ pub const KEY_LAYOUT: &[&str] = &[
     "Z", "X", "C", "V", "B", "N", "M",
 ];
 
+/// Validate a binding before save or execute. Chinese error messages for UI.
+pub fn validate_binding(b: &Binding) -> Result<(), String> {
+    if b.key.trim().is_empty() {
+        return Err("键位不能为空".into());
+    }
+    match b.binding_type {
+        BindingType::App | BindingType::Folder => {
+            let path = b
+                .path
+                .as_ref()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "路径不能为空".to_string())?;
+            if !std::path::Path::new(path).exists() {
+                return Err(format!("路径不存在: {path}"));
+            }
+            Ok(())
+        }
+        BindingType::Url => {
+            let url = b
+                .url
+                .as_ref()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "URL 不能为空".to_string())?;
+            // V1: allow http/https; reject empty (already) and other schemes loosely
+            let lower = url.to_ascii_lowercase();
+            if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+                return Err("URL 须以 http:// 或 https:// 开头".into());
+            }
+            Ok(())
+        }
+        BindingType::Action => {
+            if b.action.is_none() {
+                return Err("内置操作不能为空".into());
+            }
+            Ok(())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +213,67 @@ mod tests {
         c.swap_bindings("A", "B");
         assert_eq!(c.binding_for_key("A").unwrap().url.as_deref(), Some("https://b.test"));
         assert_eq!(c.binding_for_key("B").unwrap().url.as_deref(), Some("https://a.test"));
+    }
+
+    #[test]
+    fn action_binding_requires_action_id() {
+        let b = Binding {
+            key: "X".into(),
+            binding_type: BindingType::Action,
+            path: None,
+            url: None,
+            action: None,
+            title: "bad".into(),
+        };
+        assert!(validate_binding(&b).is_err());
+    }
+
+    #[test]
+    fn url_binding_requires_http() {
+        let b = Binding {
+            key: "U".into(),
+            binding_type: BindingType::Url,
+            path: None,
+            url: Some("ftp://x".into()),
+            action: None,
+            title: "u".into(),
+        };
+        assert!(validate_binding(&b).is_err());
+        // V1: allow http/https; at least reject empty url
+        assert!(validate_binding(&Binding {
+            key: "U".into(),
+            binding_type: BindingType::Url,
+            path: None,
+            url: None,
+            action: None,
+            title: "u".into(),
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn url_binding_accepts_https() {
+        let b = Binding {
+            key: "U".into(),
+            binding_type: BindingType::Url,
+            path: None,
+            url: Some("https://example.com".into()),
+            action: None,
+            title: "u".into(),
+        };
+        assert!(validate_binding(&b).is_ok());
+    }
+
+    #[test]
+    fn action_binding_ok_with_id() {
+        let b = Binding {
+            key: "C".into(),
+            binding_type: BindingType::Action,
+            path: None,
+            url: None,
+            action: Some(ActionId::Clipboard),
+            title: "剪贴".into(),
+        };
+        assert!(validate_binding(&b).is_ok());
     }
 }
