@@ -2,10 +2,12 @@
 
 use std::sync::atomic::Ordering;
 
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
+use crate::clip::paste::{self, PasteResult};
 use crate::clip::store::{ClipItem, ClipKind};
 use crate::clip::watcher::{self, ClipRuntime};
+use crate::shell::hotkeys;
 
 #[tauri::command]
 pub fn list_clips(
@@ -62,17 +64,47 @@ pub fn set_clip_paused(runtime: State<'_, ClipRuntime>, paused: bool) -> Result<
 }
 
 #[tauri::command]
+pub fn is_clip_paused(runtime: State<'_, ClipRuntime>) -> Result<bool, String> {
+    Ok(runtime.paused.load(Ordering::SeqCst))
+}
+
+#[tauri::command]
 pub fn copy_clip_to_clipboard(
     runtime: State<'_, ClipRuntime>,
     id: String,
 ) -> Result<(), String> {
+    write_clip_to_system(&runtime, &id)
+}
+
+/// Copy item to system clipboard, hide panel, restore previous app, SendInput Ctrl+V.
+/// On paste failure still returns Ok with `mode: "copied_only"`.
+#[tauri::command]
+pub fn paste_clip(
+    app: AppHandle,
+    runtime: State<'_, ClipRuntime>,
+    id: String,
+) -> Result<PasteResult, String> {
+    // 1) Put content on system clipboard first (hard failure → Err).
+    write_clip_to_system(&runtime, &id)?;
+
+    // 2) Capture our HWND so paste logic can skip our window in Z-order.
+    let our_hwnd = main_window_hwnd(&app);
+
+    // 3) Hide launcher so the previous app can take focus.
+    hotkeys::hide_panel(&app);
+
+    // 4) Activate previous HWND + Ctrl+V; fallback message when input fails.
+    Ok(paste::paste_to_previous_app(our_hwnd))
+}
+
+fn write_clip_to_system(runtime: &ClipRuntime, id: &str) -> Result<(), String> {
     let item = {
         let store = runtime
             .store
             .lock()
             .map_err(|e| format!("剪贴锁失败: {e}"))?;
         store
-            .get(&id)
+            .get(id)
             .cloned()
             .ok_or_else(|| format!("未找到剪贴项: {id}"))?
     };
@@ -106,4 +138,9 @@ pub fn copy_clip_to_clipboard(
         runtime.set_ignore_next();
     }
     result
+}
+
+fn main_window_hwnd(app: &AppHandle) -> Option<isize> {
+    let window = app.get_webview_window("main")?;
+    window.hwnd().ok().map(|h| h.0 as isize)
 }

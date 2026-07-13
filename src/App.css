@@ -587,6 +587,247 @@ body,
   white-space: nowrap;
 }
 
+/* —— clipboard panel —— */
+.clipboard-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-height: 0;
+  text-align: left;
+  padding: 0.25rem 0 0.35rem;
+}
+
+.clipboard-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.clipboard-panel__header h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  text-align: left;
+}
+
+.clipboard-panel__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.clipboard-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.clipboard-chip {
+  padding: 0.3em 0.7em;
+  font-size: 0.82em;
+  box-shadow: none;
+  background: var(--bg-muted);
+  color: var(--fg-muted);
+}
+
+.clipboard-chip.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.clipboard-panel__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-shrink: 0;
+}
+
+.clipboard-pause {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.clipboard-pause input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--accent);
+  box-shadow: none;
+}
+
+.clipboard-clear {
+  padding: 0.3em 0.7em;
+  font-size: 0.82em;
+  box-shadow: none;
+}
+
+.clipboard-search-bar {
+  display: flex;
+}
+
+.clipboard-search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.95rem;
+  background: var(--bg-elevated);
+  color: var(--fg);
+}
+
+.clipboard-status {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--fg-muted);
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+}
+
+.clipboard-status--error {
+  color: var(--danger);
+}
+
+.clipboard-empty {
+  margin: 1.25rem 0;
+  text-align: center;
+  color: var(--fg-muted);
+  font-size: 0.92rem;
+}
+
+.clipboard-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  max-height: min(58vh, 440px);
+}
+
+.clipboard-item-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 0.25rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--cell-border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.clipboard-item {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  padding: 0.55rem 0.7rem;
+  text-align: left;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.clipboard-item:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+
+.clipboard-item__meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--fg-muted);
+}
+
+.clipboard-item__kind {
+  padding: 0.08em 0.45em;
+  border-radius: 6px;
+  background: var(--bg-muted);
+  font-weight: 600;
+}
+
+.clipboard-item__kind--text {
+  color: var(--accent);
+}
+
+.clipboard-item__kind--image {
+  color: #c27803;
+}
+
+.clipboard-item__kind--file {
+  color: #2a9d6e;
+}
+
+.clipboard-item__preview {
+  font-size: 0.9rem;
+  line-height: 1.35;
+  max-width: 100%;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+
+.clipboard-item__btns {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.15rem;
+  padding: 0.25rem 0.3rem 0.25rem 0;
+  flex-shrink: 0;
+}
+
+.clipboard-fav,
+.clipboard-del {
+  padding: 0.2em 0.45em;
+  min-width: 2em;
+  font-size: 0.95em;
+  box-shadow: none;
+  border: none;
+  background: transparent;
+  color: var(--fg-muted);
+}
+
+.clipboard-fav.is-on {
+  color: #e6a700;
+}
+
+.clipboard-fav:hover,
+.clipboard-del:hover {
+  background: var(--bg-muted);
+  border-color: transparent;
+}
+
+.clipboard-del:hover {
+  color: var(--danger);
+}
+
+.clipboard-hint {
+  margin: 0.1rem 0 0;
+  font-size: 0.78rem;
+  color: var(--fg-muted);
+  text-align: center;
+}
+
 /* —— settings / placeholders —— */
 .view-settings,
 .view-placeholder {

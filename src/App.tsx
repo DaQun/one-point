@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { ClipboardPanel } from "./components/ClipboardPanel";
 import { FirstRunBanner } from "./pages/FirstRunPage";
 import { PanelPage } from "./pages/PanelPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -105,11 +106,11 @@ function App() {
 
       {view === "settings" ? (
         <SettingsPage onBack={() => setView("panel")} />
-      ) : view === "clipboard" || view === "screenshot" || view === "draft" ? (
+      ) : view === "clipboard" ? (
+        <ClipboardPanel onBack={() => setView("panel")} />
+      ) : view === "screenshot" || view === "draft" ? (
         <section className="view-placeholder">
-          <h2>
-            {view === "clipboard" ? "剪贴历史" : view === "screenshot" ? "截图" : "草稿"}
-          </h2>
+          <h2>{view === "screenshot" ? "截图" : "草稿"}</h2>
           <p>此功能将在后续任务接入。</p>
           <button type="button" onClick={() => setView("panel")}>
             返回面板

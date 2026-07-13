@@ -126,7 +126,9 @@ pub fn run() {
             commands::clip_cmd::delete_clip,
             commands::clip_cmd::clear_clips,
             commands::clip_cmd::set_clip_paused,
+            commands::clip_cmd::is_clip_paused,
             commands::clip_cmd::copy_clip_to_clipboard,
+            commands::clip_cmd::paste_clip,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
