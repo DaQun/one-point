@@ -828,6 +828,141 @@ body,
   text-align: center;
 }
 
+/* —— draft panel —— */
+.draft-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-height: 0;
+  text-align: left;
+  padding: 0.25rem 0 0.35rem;
+}
+
+.draft-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.draft-panel__header h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  text-align: left;
+}
+
+.draft-panel__hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--fg-muted);
+}
+
+.draft-status {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.draft-status--error {
+  color: var(--danger);
+}
+
+.draft-empty {
+  margin: 0.5rem 0;
+  color: var(--fg-muted);
+  font-size: 0.9rem;
+}
+
+.draft-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+
+.draft-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.45rem 0.5rem;
+  border-radius: 8px;
+  background: var(--bg-muted);
+  border: 1px solid var(--border, transparent);
+}
+
+.draft-cell__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+
+.draft-cell__index {
+  flex-shrink: 0;
+  width: 1.4rem;
+  margin-top: 0.45rem;
+  font-size: 0.78rem;
+  color: var(--fg-muted);
+  text-align: right;
+  user-select: none;
+}
+
+.draft-cell__input {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  min-height: 2.4rem;
+  font-family: inherit;
+  font-size: 0.92rem;
+  line-height: 1.4;
+  padding: 0.4rem 0.55rem;
+  border-radius: 6px;
+  border: 1px solid var(--border, #4444);
+  background: var(--bg, transparent);
+  color: var(--fg);
+  box-shadow: none;
+}
+
+.draft-cell__input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.draft-cell__remove {
+  flex-shrink: 0;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-top: 0.25rem;
+  padding: 0;
+  font-size: 1.1rem;
+  line-height: 1;
+  border: none;
+  background: transparent;
+  color: var(--fg-muted);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.draft-cell__remove:hover {
+  color: var(--danger);
+}
+
+.draft-cell__result {
+  margin-left: 1.8rem;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  font-weight: 600;
+}
+
 /* —— settings / placeholders —— */
 .view-settings,
 .view-placeholder {

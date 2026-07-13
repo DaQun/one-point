@@ -137,6 +137,10 @@ pub fn run() {
             commands::shot_cmd::copy_image_file_to_clipboard,
             commands::shot_cmd::write_temp_png,
             commands::shot_cmd::finish_screenshot,
+            commands::draft_cmd::get_draft,
+            commands::draft_cmd::save_draft,
+            commands::draft_cmd::eval_simple_expr,
+            commands::draft_cmd::copy_draft_text,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

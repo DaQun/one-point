@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ClipboardPanel } from "./components/ClipboardPanel";
+import { DraftPanel } from "./components/DraftPanel";
 import { ScreenshotOverlay } from "./components/ScreenshotOverlay";
 import { FirstRunBanner } from "./pages/FirstRunPage";
 import { PanelPage } from "./pages/PanelPage";
@@ -137,13 +138,7 @@ function MainApp() {
           </button>
         </section>
       ) : view === "draft" ? (
-        <section className="view-placeholder">
-          <h2>草稿</h2>
-          <p>此功能将在后续任务接入。</p>
-          <button type="button" onClick={() => setView("panel")}>
-            返回面板
-          </button>
-        </section>
+        <DraftPanel onBack={() => setView("panel")} />
       ) : (
         <PanelPage active={isPanel} />
       )}
