@@ -1157,6 +1157,46 @@ body,
   color: var(--fg);
 }
 
+/* Click → listen for real keys (not free-text typing) */
+.hotkey-capture {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-height: 2.6rem;
+  padding: 0.55em 0.85em !important;
+  text-align: left !important;
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace !important;
+  font-size: 0.95rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.02em;
+  background: var(--bg-elevated) !important;
+  color: var(--fg) !important;
+  border: 1px solid var(--cell-border) !important;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+.hotkey-capture:hover {
+  border-color: var(--accent) !important;
+}
+
+.hotkey-capture.is-listening {
+  border-color: var(--accent) !important;
+  background: var(--accent-soft) !important;
+  color: var(--fg) !important;
+  box-shadow: 0 0 0 2px var(--accent-border) !important;
+  animation: hotkey-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes hotkey-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.88;
+  }
+}
+
 .settings-field select {
   border-radius: 8px;
   border: 1px solid var(--cell-border);

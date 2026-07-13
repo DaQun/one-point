@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { eventToHotkeyString, eventToModifierString } from "../lib/hotkeyCapture";
 import type { AppConfig } from "../lib/types";
 import { defaultAppConfigV1 } from "../lib/types";
+
+type CaptureMode = "summon" | "directMod" | null;
 
 export interface SettingsPageProps {
   onBack: () => void;
@@ -37,6 +40,9 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [capturing, setCapturing] = useState<CaptureMode>(null);
+  const captureRef = useRef<CaptureMode>(null);
+  captureRef.current = capturing;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -95,29 +101,71 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     [config, theme, screenshotDir, clipboardLimit, launchOnStartup],
   );
 
-  const onApplyHotkeys = async () => {
-    setBusy(true);
-    setError(null);
-    setStatus(null);
-    try {
-      await invoke("set_hotkeys", {
-        summon: summon.trim(),
-        directModifier: directModifier.trim(),
-      });
-      setConfig((c) => ({
-        ...c,
-        hotkeys: {
-          summon: summon.trim(),
-          direct_modifier: directModifier.trim(),
-        },
-      }));
-      setStatus("热键已应用并重新注册");
-    } catch (e) {
-      setError(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const applyHotkeys = useCallback(
+    async (nextSummon: string, nextMod: string) => {
+      setBusy(true);
+      setError(null);
+      setStatus(null);
+      try {
+        await invoke("set_hotkeys", {
+          summon: nextSummon.trim(),
+          directModifier: nextMod.trim(),
+        });
+        setSummon(nextSummon.trim());
+        setDirectModifier(nextMod.trim());
+        setConfig((c) => ({
+          ...c,
+          hotkeys: {
+            summon: nextSummon.trim(),
+            direct_modifier: nextMod.trim(),
+          },
+        }));
+        setStatus("热键已应用并重新注册");
+      } catch (e) {
+        setError(errMsg(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
+
+  // Listen for real key presses while a capture field is active.
+  useEffect(() => {
+    if (!capturing) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      // Escape cancels capture without changing value.
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setCapturing(null);
+        setStatus("已取消录制");
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (captureRef.current === "summon") {
+        const combo = eventToHotkeyString(e);
+        if (!combo) return; // still holding only modifiers
+        setCapturing(null);
+        void applyHotkeys(combo, directModifier);
+        return;
+      }
+
+      if (captureRef.current === "directMod") {
+        const mod = eventToModifierString(e);
+        if (!mod) return;
+        setCapturing(null);
+        void applyHotkeys(summon, mod);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [capturing, applyHotkeys, summon, directModifier]);
 
   const onThemeChange = async (value: string) => {
     setTheme(value);
@@ -287,38 +335,46 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         <fieldset className="settings-section" disabled={busy}>
           <legend>热键</legend>
           <div className="settings-field">
-            <label htmlFor="summon">唤起面板</label>
-            <input
-              id="summon"
-              type="text"
-              value={summon}
-              onChange={(e) => setSummon(e.target.value)}
-              placeholder="Ctrl+Space"
-              spellCheck={false}
-            />
+            <label>唤起面板</label>
+            <button
+              type="button"
+              className={`hotkey-capture${capturing === "summon" ? " is-listening" : ""}`}
+              onClick={() => {
+                setError(null);
+                setStatus(null);
+                setCapturing((c) => (c === "summon" ? null : "summon"));
+              }}
+            >
+              {capturing === "summon" ? "请按下组合键…（Esc 取消）" : summon || "点击后按下组合键"}
+            </button>
+            <p className="settings-hint">点击上方区域，再按下例如 Ctrl+Space</p>
           </div>
           <div className="settings-field">
-            <label htmlFor="direct-mod">直达修饰键</label>
-            <input
-              id="direct-mod"
-              type="text"
-              value={directModifier}
-              onChange={(e) => setDirectModifier(e.target.value)}
-              placeholder="Ctrl"
-              spellCheck={false}
-            />
-            <p className="settings-hint">与字母键组合直达绑定，例如 Ctrl+C</p>
+            <label>直达修饰键</label>
+            <button
+              type="button"
+              className={`hotkey-capture${capturing === "directMod" ? " is-listening" : ""}`}
+              onClick={() => {
+                setError(null);
+                setStatus(null);
+                setCapturing((c) => (c === "directMod" ? null : "directMod"));
+              }}
+            >
+              {capturing === "directMod"
+                ? "请按下修饰键…（Esc 取消）"
+                : directModifier || "点击后按下 Ctrl / Alt / Shift"}
+            </button>
+            <p className="settings-hint">
+              与绑定键组合直达，例如修饰键为 Ctrl 时按 Ctrl+C 触发 C 位绑定
+            </p>
           </div>
           <div className="settings-actions">
-            <button type="button" className="primary" onClick={() => void onApplyHotkeys()}>
-              应用热键
-            </button>
             <button type="button" onClick={() => void onReregister()}>
               重新注册热键
             </button>
           </div>
           <p className="settings-hint settings-hint--warn">
-            若热键无效，请检查是否与输入法、PowerToys Run 或其他启动器冲突。
+            录制成功后会自动应用。若无效，请检查是否与输入法、PowerToys 或其他启动器冲突。
           </p>
         </fieldset>
 
