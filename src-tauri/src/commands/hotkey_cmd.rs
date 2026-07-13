@@ -79,3 +79,10 @@ pub fn show_panel(app: AppHandle) -> Result<(), String> {
     hotkeys::show_panel(&app);
     Ok(())
 }
+
+/// Apply `settings.panel_always_on_top` to the main window immediately.
+#[tauri::command]
+pub fn apply_panel_always_on_top(app: AppHandle) -> Result<(), String> {
+    hotkeys::apply_panel_always_on_top(&app);
+    Ok(())
+}

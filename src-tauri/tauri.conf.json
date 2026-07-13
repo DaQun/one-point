@@ -14,16 +14,16 @@
       {
         "label": "main",
         "title": "浮光",
-        "width": 1100,
-        "height": 780,
-        "minWidth": 900,
-        "minHeight": 640,
+        "width": 1280,
+        "height": 900,
+        "minWidth": 1000,
+        "minHeight": 720,
         "resizable": true,
         "decorations": false,
         "transparent": false,
         "visible": true,
         "center": true,
-        "alwaysOnTop": true,
+        "alwaysOnTop": false,
         "skipTaskbar": false
       },
       {

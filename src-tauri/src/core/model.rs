@@ -37,11 +37,18 @@ pub struct HotkeySettings {
     pub direct_modifier: String,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GeneralSettings {
     pub clipboard_limit: u32,
     pub screenshot_dir: String,
     pub launch_on_startup: bool,
+    /// When true, launcher panel stays above other windows while visible.
+    #[serde(default = "default_true")]
+    pub panel_always_on_top: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -67,6 +74,7 @@ impl AppConfig {
                 clipboard_limit: 100,
                 screenshot_dir: String::new(),
                 launch_on_startup: false,
+                panel_always_on_top: true,
             },
         }
     }

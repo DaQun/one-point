@@ -22,6 +22,8 @@ export interface GeneralSettings {
   clipboard_limit: number;
   screenshot_dir: string;
   launch_on_startup: boolean;
+  /** Panel stays above other windows while visible. Default true. */
+  panel_always_on_top?: boolean;
 }
 
 export interface AppConfig {
@@ -46,6 +48,7 @@ export function defaultAppConfigV1(): AppConfig {
       clipboard_limit: 100,
       screenshot_dir: "",
       launch_on_startup: false,
+      panel_always_on_top: true,
     },
   };
 }

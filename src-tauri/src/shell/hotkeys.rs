@@ -74,13 +74,14 @@ fn ensure_main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     }
 
     debug_log("main missing — recreating WebviewWindow");
+    let always = panel_always_on_top(app);
     let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("浮光")
-        .inner_size(1100.0, 780.0)
-        .min_inner_size(900.0, 640.0)
+        .inner_size(1280.0, 900.0)
+        .min_inner_size(1000.0, 720.0)
         .resizable(true)
         .decorations(false)
-        .always_on_top(true)
+        .always_on_top(always)
         .visible(true)
         .center()
         .build()
@@ -115,6 +116,27 @@ pub fn show_panel(app: &AppHandle) {
     }
 }
 
+/// Whether the main panel should stay above other windows while visible.
+pub fn panel_always_on_top(app: &AppHandle) -> bool {
+    app.try_state::<AppState>()
+        .and_then(|s| {
+            s.config
+                .lock()
+                .ok()
+                .map(|c| c.settings.panel_always_on_top)
+        })
+        .unwrap_or(true)
+}
+
+/// Apply always-on-top flag from config to the main window (e.g. after settings change).
+pub fn apply_panel_always_on_top(app: &AppHandle) {
+    let always = panel_always_on_top(app);
+    if let Some(w) = main_window(app) {
+        let _ = w.set_always_on_top(always);
+        debug_log(&format!("apply_panel_always_on_top={always}"));
+    }
+}
+
 fn show_panel_impl(app: &AppHandle) {
     let labels: Vec<String> = app.webview_windows().keys().cloned().collect();
     debug_log(&format!("webview labels: {labels:?}"));
@@ -129,14 +151,15 @@ fn show_panel_impl(app: &AppHandle) {
 
     debug_log(&format!("showing window label={}", w.label()));
 
+    let always = panel_always_on_top(app);
     let _ = w.unminimize();
     if let Err(e) = w.show() {
         debug_log(&format!("window.show error: {e}"));
     }
-    let _ = w.set_always_on_top(true);
+    let _ = w.set_always_on_top(always);
 
     #[cfg(windows)]
-    force_foreground_windows(&w);
+    force_foreground_windows(&w, always);
 
     if let Err(e) = w.set_focus() {
         debug_log(&format!("window.set_focus error: {e}"));
@@ -149,12 +172,13 @@ fn show_panel_impl(app: &AppHandle) {
 }
 
 #[cfg(windows)]
-fn force_foreground_windows(w: &WebviewWindow) {
+fn force_foreground_windows(w: &WebviewWindow, always_on_top: bool) {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
-        SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
+        SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
     };
 
     let Ok(hwnd_raw) = w.hwnd() else {
@@ -162,6 +186,11 @@ fn force_foreground_windows(w: &WebviewWindow) {
         return;
     };
     let hwnd = hwnd_raw.0 as HWND;
+    let z = if always_on_top {
+        HWND_TOPMOST
+    } else {
+        HWND_NOTOPMOST
+    };
 
     unsafe {
         let fg = GetForegroundWindow();
@@ -175,11 +204,20 @@ fn force_foreground_windows(w: &WebviewWindow) {
 
         ShowWindow(hwnd, SW_RESTORE);
         ShowWindow(hwnd, SW_SHOW);
-        SetWindowPos(hwnd, HWND_TOPMOST, 100, 100, 900, 600, SWP_SHOWWINDOW);
+        // Keep size/position; only adjust Z-order and visibility.
+        SetWindowPos(
+            hwnd,
+            z,
+            0,
+            0,
+            0,
+            0,
+            SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE,
+        );
         BringWindowToTop(hwnd);
         let ok = SetForegroundWindow(hwnd);
         debug_log(&format!(
-            "force_foreground hwnd={hwnd:?} SetForegroundWindow={ok}"
+            "force_foreground hwnd={hwnd:?} always_on_top={always_on_top} SetForegroundWindow={ok}"
         ));
 
         if attached {
@@ -199,11 +237,12 @@ pub fn hide_panel(app: &AppHandle) {
 /// Show+focus main window without forcing panel view (for action UIs).
 fn show_main(app: &AppHandle) {
     if let Some(w) = main_window(app) {
+        let always = panel_always_on_top(app);
         let _ = w.unminimize();
         let _ = w.show();
-        let _ = w.set_always_on_top(true);
+        let _ = w.set_always_on_top(always);
         #[cfg(windows)]
-        force_foreground_windows(&w);
+        force_foreground_windows(&w, always);
         let _ = w.set_focus();
     }
 }

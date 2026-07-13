@@ -36,6 +36,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [screenshotDir, setScreenshotDir] = useState("");
   const [clipboardLimit, setClipboardLimit] = useState(100);
   const [launchOnStartup, setLaunchOnStartup] = useState(false);
+  const [panelAlwaysOnTop, setPanelAlwaysOnTop] = useState(true);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -55,6 +56,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       setTheme(cfg.theme || "system");
       setScreenshotDir(cfg.settings.screenshot_dir ?? "");
       setClipboardLimit(cfg.settings.clipboard_limit ?? 100);
+      setPanelAlwaysOnTop(cfg.settings.panel_always_on_top !== false);
       // Prefer live registry value when available; fall back to config.
       try {
         const reg = await invoke<boolean>("get_launch_on_startup");
@@ -80,6 +82,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       screenshot_dir?: string;
       clipboard_limit?: number;
       launch_on_startup?: boolean;
+      panel_always_on_top?: boolean;
     }) => {
       const updated: AppConfig = {
         ...config,
@@ -93,12 +96,21 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           screenshot_dir: next.screenshot_dir ?? screenshotDir,
           clipboard_limit: next.clipboard_limit ?? clipboardLimit,
           launch_on_startup: next.launch_on_startup ?? launchOnStartup,
+          panel_always_on_top: next.panel_always_on_top ?? panelAlwaysOnTop,
         },
       };
       await invoke("save_config", { config: updated });
       setConfig(updated);
+      // Live-apply always-on-top without restart.
+      if (next.panel_always_on_top !== undefined) {
+        try {
+          await invoke("apply_panel_always_on_top");
+        } catch {
+          /* optional command */
+        }
+      }
     },
-    [config, theme, screenshotDir, clipboardLimit, launchOnStartup],
+    [config, theme, screenshotDir, clipboardLimit, launchOnStartup, panelAlwaysOnTop],
   );
 
   const applyHotkeys = useCallback(
@@ -267,6 +279,22 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     }
   };
 
+  const onToggleAlwaysOnTop = async (checked: boolean) => {
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    try {
+      setPanelAlwaysOnTop(checked);
+      await persistGeneral({ panel_always_on_top: checked });
+      setStatus(checked ? "已开启面板始终置顶" : "已关闭面板始终置顶");
+    } catch (e) {
+      setError(errMsg(e));
+      setPanelAlwaysOnTop(!checked);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const onExport = async () => {
     setBusy(true);
     setError(null);
@@ -314,7 +342,13 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       setScreenshotDir(cfg.settings.screenshot_dir ?? "");
       setClipboardLimit(cfg.settings.clipboard_limit ?? 100);
       setLaunchOnStartup(cfg.settings.launch_on_startup);
+      setPanelAlwaysOnTop(cfg.settings.panel_always_on_top !== false);
       applyTheme(cfg.theme || "system");
+      try {
+        await invoke("apply_panel_always_on_top");
+      } catch {
+        /* ignore */
+      }
       setStatus("配置已导入并重新注册热键");
     } catch (e) {
       setError(errMsg(e));
@@ -470,6 +504,17 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
         <fieldset className="settings-section" disabled={busy}>
           <legend>系统</legend>
+          <label className="settings-check">
+            <input
+              type="checkbox"
+              checked={panelAlwaysOnTop}
+              onChange={(e) => void onToggleAlwaysOnTop(e.target.checked)}
+            />
+            <span>面板始终置顶</span>
+          </label>
+          <p className="settings-hint">
+            开启后，浮光面板显示时会盖在其它窗口上方；关闭后行为与普通窗口一致
+          </p>
           <label className="settings-check">
             <input
               type="checkbox"

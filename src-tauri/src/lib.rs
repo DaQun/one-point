@@ -95,6 +95,9 @@ pub fn run() {
                 eprintln!("[FuGuang/浮光] 启动时热键注册失败: {e}");
             }
 
+            // Apply always-on-top from config before first show.
+            hotkeys::apply_panel_always_on_top(&handle);
+
             // Always show the panel once on startup so the user is not lost
             // when tray icons are hidden by Windows or hotkeys fail.
             hotkeys::show_panel(&handle);
@@ -130,6 +133,7 @@ pub fn run() {
             commands::hotkey_cmd::set_hotkeys,
             commands::hotkey_cmd::hide_panel,
             commands::hotkey_cmd::show_panel,
+            commands::hotkey_cmd::apply_panel_always_on_top,
             commands::state_cmd::get_first_run_seen,
             commands::state_cmd::set_first_run_seen,
             commands::app_index_cmd::search_apps,
