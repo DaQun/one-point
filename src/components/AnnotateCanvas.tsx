@@ -305,8 +305,8 @@ export function AnnotateCanvas({
     const p = canvasPoint(canvas, e.clientX, e.clientY);
 
     if (tool === "text") {
-      // Commit any previous draft first, then place floating input.
-      // (handled by caller if needed — empty drafts are fine to replace.)
+      // Place floating input in CSS space relative to the canvas wrap
+      // (position:relative box sized to the canvas display box).
       const rect = canvas.getBoundingClientRect();
       textAnchor.current = p;
       updateTextDraft({
@@ -356,6 +356,22 @@ export function AnnotateCanvas({
     }
   };
 
+  const clearDrag = useCallback(
+    (e?: ReactPointerEvent<HTMLCanvasElement>) => {
+      const canvas = canvasRef.current;
+      if (canvas && e) {
+        try {
+          canvas.releasePointerCapture(e.pointerId);
+        } catch {
+          /* ignore */
+        }
+      }
+      dragOrigin.current = null;
+      snapshotBeforeDrag.current = null;
+    },
+    [],
+  );
+
   const onPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const origin = dragOrigin.current;
     if (!origin || tool === "text") return;
@@ -363,8 +379,7 @@ export function AnnotateCanvas({
     const ctx = canvas?.getContext("2d");
     const snap = snapshotBeforeDrag.current;
     if (!canvas || !ctx) {
-      dragOrigin.current = null;
-      snapshotBeforeDrag.current = null;
+      clearDrag(e);
       return;
     }
 
@@ -407,6 +422,13 @@ export function AnnotateCanvas({
 
     dragOrigin.current = null;
     snapshotBeforeDrag.current = null;
+  };
+
+  /** Interrupted drag (OS gesture, capture loss) — restore preview snapshot. */
+  const onPointerCancel = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!dragOrigin.current || tool === "text") return;
+    restoreSnapshot(snapshotBeforeDrag.current);
+    clearDrag(e);
   };
 
   const commitText = useCallback(() => {
@@ -538,48 +560,56 @@ export function AnnotateCanvas({
       </div>
 
       <div className="annotate__stage">
-        <canvas
-          ref={canvasRef}
-          className="annotate__canvas"
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-        />
-        {textDraft ? (
-          <form
-            className="annotate__text-form"
-            style={{ left: textDraft.x, top: textDraft.y }}
-            onSubmit={onTextSubmit}
-          >
-            <input
-              autoFocus
-              className="annotate__text-input"
-              value={textDraft.value}
-              placeholder="输入文字，Enter 确认"
-              onChange={(e) => {
-                const value = e.target.value;
-                setTextDraft((d) => {
-                  if (!d) return d;
-                  const next = { ...d, value };
-                  textDraftRef.current = next;
-                  return next;
-                });
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  cancelText();
-                }
-              }}
-              onBlur={() => {
-                // Commit on blur if non-empty; otherwise cancel.
-                if (textDraft.value.trim()) commitText();
-                else cancelText();
-              }}
-            />
-          </form>
-        ) : null}
+        {/*
+          Wrap canvas + floating text input so absolute left/top are relative
+          to the canvas display box (stage flex-centers the wrap; coords from
+          canvas.getBoundingClientRect would otherwise mismatch stage origin).
+        */}
+        <div className="annotate__canvas-wrap">
+          <canvas
+            ref={canvasRef}
+            className="annotate__canvas"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={onPointerCancel}
+          />
+          {textDraft ? (
+            <form
+              className="annotate__text-form"
+              style={{ left: textDraft.x, top: textDraft.y }}
+              onSubmit={onTextSubmit}
+            >
+              <input
+                autoFocus
+                className="annotate__text-input"
+                value={textDraft.value}
+                placeholder="输入文字，Enter 确认"
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setTextDraft((d) => {
+                    if (!d) return d;
+                    const next = { ...d, value };
+                    textDraftRef.current = next;
+                    return next;
+                  });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cancelText();
+                  }
+                }}
+                onBlur={() => {
+                  // Commit on blur if non-empty; otherwise cancel.
+                  if (textDraft.value.trim()) commitText();
+                  else cancelText();
+                }}
+              />
+            </form>
+          ) : null}
+        </div>
       </div>
 
       {localStatus ? <p className="shot-status">{localStatus}</p> : null}

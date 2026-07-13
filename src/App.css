@@ -1257,6 +1257,15 @@ html.shot-root #root {
   background: #111;
 }
 
+/* Sized to the canvas display box so text form left/top match click coords. */
+.annotate__canvas-wrap {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+  max-width: 100%;
+  flex-shrink: 0;
+}
+
 .annotate__canvas {
   display: block;
   max-width: min(92vw, 1040px);
