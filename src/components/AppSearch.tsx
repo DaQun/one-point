@@ -28,6 +28,8 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
   const [status, setStatus] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queryRef = useRef(query);
+  queryRef.current = query;
 
   const runSearch = useCallback(
     async (q: string) => {
@@ -47,10 +49,12 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
     [onError],
   );
 
-  // Browse list from memory/disk; background refresh keeps index fresh.
+  // Browse list from memory/disk; after index refresh, re-search with current query.
   useEffect(() => {
     void runSearch("");
-    void invoke<number>("refresh_app_index").catch(() => undefined);
+    void invoke<number>("refresh_app_index")
+      .then(() => runSearch(queryRef.current))
+      .catch(() => undefined);
   }, [runSearch]);
 
   useEffect(() => {
