@@ -60,10 +60,10 @@ fn watcher_loop(app: AppHandle) {
             continue;
         };
 
-        if runtime.paused.load(Ordering::SeqCst) {
-            continue;
-        }
-        if runtime.ignore_next.swap(false, Ordering::SeqCst) {
+        // Always consume ignore_next on seq change so a self-write while paused
+        // (or a failed-then-cleared flag edge) does not drop the next real change.
+        let ignore = runtime.ignore_next.swap(false, Ordering::SeqCst);
+        if runtime.paused.load(Ordering::SeqCst) || ignore {
             continue;
         }
 
@@ -261,7 +261,7 @@ fn set_hdrop_paths(paths: &[String]) -> Result<(), String> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
-    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Foundation::{GlobalFree, HANDLE};
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
     };
@@ -290,7 +290,8 @@ fn set_hdrop_paths(paths: &[String]) -> Result<(), String> {
     let header_size = std::mem::size_of::<DropFiles>();
     let total = header_size + wide.len() * 2;
 
-    // SAFETY: allocate HGLOBAL, fill DROPFILES, SetClipboardData transfers ownership.
+    // SAFETY: allocate HGLOBAL, fill DROPFILES; SetClipboardData transfers ownership
+    // on success. All failure paths below must GlobalFree(hmem).
     unsafe {
         let hmem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total);
         if hmem.is_null() {
@@ -298,6 +299,7 @@ fn set_hdrop_paths(paths: &[String]) -> Result<(), String> {
         }
         let ptr_mem = GlobalLock(hmem) as *mut u8;
         if ptr_mem.is_null() {
+            GlobalFree(hmem);
             return Err("锁定剪贴板内存失败".into());
         }
         let drop = ptr_mem as *mut DropFiles;
@@ -314,13 +316,16 @@ fn set_hdrop_paths(paths: &[String]) -> Result<(), String> {
         GlobalUnlock(hmem);
 
         if OpenClipboard(ptr::null_mut()) == 0 {
+            GlobalFree(hmem);
             return Err("打开剪贴板失败".into());
         }
         EmptyClipboard();
         if SetClipboardData(CF_HDROP.into(), hmem as HANDLE).is_null() {
+            GlobalFree(hmem);
             CloseClipboard();
             return Err("设置文件列表失败".into());
         }
+        // Ownership of hmem transferred to the clipboard — do not free.
         CloseClipboard();
     }
     Ok(())

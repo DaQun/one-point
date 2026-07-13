@@ -77,10 +77,9 @@ pub fn copy_clip_to_clipboard(
             .ok_or_else(|| format!("未找到剪贴项: {id}"))?
     };
 
-    // Suppress watcher echo of our own write.
-    runtime.set_ignore_next();
-
-    match item.kind {
+    // Write first; only suppress the watcher echo after a successful write so a
+    // failed copy does not drop the next real clipboard change.
+    let result = match item.kind {
         ClipKind::Text => {
             let text = item
                 .text
@@ -102,5 +101,9 @@ pub fn copy_clip_to_clipboard(
                 .ok_or_else(|| "文件列表为空".to_string())?;
             watcher::set_clipboard_files(paths)
         }
+    };
+    if result.is_ok() {
+        runtime.set_ignore_next();
     }
+    result
 }
