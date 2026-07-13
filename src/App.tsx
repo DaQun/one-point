@@ -21,7 +21,9 @@ function App() {
         const seen = await invoke<boolean>("get_first_run_seen");
         if (!cancelled) setShowFirstRun(!seen);
       } catch (e) {
+        // Fail open: still show IME/hotkey banner if state cannot be read.
         console.error("get_first_run_seen failed", e);
+        if (!cancelled) setShowFirstRun(true);
       }
     })();
     return () => {

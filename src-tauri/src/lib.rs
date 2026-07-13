@@ -49,7 +49,15 @@ pub fn run() {
             let handle = app.handle().clone();
 
             if let Err(e) = tray::setup_tray(&handle) {
-                eprintln!("tray setup failed: {e}");
+                // Visible failure: without tray the user may have no UI entry point.
+                eprintln!(
+                    "[FuGuang/浮光] tray setup failed — 系统托盘初始化失败: {e}"
+                );
+                // Prefer showing main window so the app is not stuck without tray.
+                if let Some(w) = handle.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
             }
 
             let cfg = {
