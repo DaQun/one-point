@@ -1,4 +1,5 @@
 pub mod app_index;
+pub mod clip;
 pub mod commands;
 pub mod core;
 pub mod shell;
@@ -8,6 +9,7 @@ use std::sync::Mutex;
 use tauri::Manager;
 use tauri_plugin_global_shortcut::ShortcutState;
 
+use crate::clip::watcher::{ClipRuntime, start_watcher};
 use crate::core::config_io;
 use crate::core::model::AppConfig;
 use crate::shell::hotkeys::{self, HotkeyManager};
@@ -39,7 +41,22 @@ pub fn run() {
                 .build(),
         )
         .manage(AppState {
-            config: Mutex::new(config),
+            config: Mutex::new(config.clone()),
+        })
+        .manage({
+            let limit = config.settings.clipboard_limit.max(1) as usize;
+            match ClipRuntime::open_default(limit) {
+                Ok(rt) => rt,
+                Err(e) => {
+                    eprintln!(
+                        "[FuGuang/浮光] clipboard store open failed — 剪贴历史打开失败: {e}"
+                    );
+                    let fallback = std::env::temp_dir().join("FuGuang-clipboard");
+                    ClipRuntime::open_at(fallback, limit).unwrap_or_else(|e2| {
+                        panic!("clipboard store fallback failed: {e2}");
+                    })
+                }
+            }
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -76,6 +93,9 @@ pub fn run() {
                 }
             });
 
+            // Clipboard history watcher (poll sequence number → store → emit).
+            start_watcher(handle.clone());
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -101,6 +121,12 @@ pub fn run() {
             commands::app_index_cmd::search_apps,
             commands::app_index_cmd::refresh_app_index,
             commands::app_index_cmd::launch_app_path,
+            commands::clip_cmd::list_clips,
+            commands::clip_cmd::toggle_favorite,
+            commands::clip_cmd::delete_clip,
+            commands::clip_cmd::clear_clips,
+            commands::clip_cmd::set_clip_paused,
+            commands::clip_cmd::copy_clip_to_clipboard,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
