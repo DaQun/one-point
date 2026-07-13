@@ -6,7 +6,7 @@
 use std::fs::OpenOptions;
 use std::io::Write;
 
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
 use crate::commands::launch_cmd;
@@ -50,6 +50,55 @@ fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
         .map(|(_, w)| w)
 }
 
+/// Clicking the window × must hide, not destroy — otherwise tray can no longer show it.
+pub fn install_main_close_to_hide(app: &AppHandle) {
+    let Some(main) = app.get_webview_window("main") else {
+        debug_log("install_main_close_to_hide: main missing at setup");
+        return;
+    };
+    let window = main.clone();
+    main.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = window.hide();
+            debug_log("main CloseRequested → hide (not destroy)");
+        }
+    });
+    debug_log("install_main_close_to_hide ok");
+}
+
+/// Recreate the main webview if the user closed it (destroyed) earlier.
+fn ensure_main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    if let Some(w) = app.get_webview_window("main") {
+        return Ok(w);
+    }
+
+    debug_log("main missing — recreating WebviewWindow");
+    let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("浮光")
+        .inner_size(720.0, 480.0)
+        .resizable(true)
+        .decorations(true)
+        .always_on_top(true)
+        .visible(true)
+        .center()
+        .build()
+        .map_err(|e| format!("重建 main 窗口失败: {e}"))?;
+
+    // Re-bind close → hide for the new instance.
+    let window = w.clone();
+    w.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = window.hide();
+            debug_log("recreated main CloseRequested → hide");
+        }
+    });
+
+    debug_log("main window recreated");
+    Ok(w)
+}
+
 /// Show main window, focus, and navigate frontend to panel view.
 pub fn show_panel(app: &AppHandle) {
     debug_log("show_panel() entered");
@@ -69,9 +118,12 @@ fn show_panel_impl(app: &AppHandle) {
     let labels: Vec<String> = app.webview_windows().keys().cloned().collect();
     debug_log(&format!("webview labels: {labels:?}"));
 
-    let Some(w) = main_window(app) else {
-        debug_log("show_panel_impl: no main window found");
-        return;
+    let w = match ensure_main_window(app) {
+        Ok(w) => w,
+        Err(e) => {
+            debug_log(&format!("show_panel_impl: {e}"));
+            return;
+        }
     };
 
     debug_log(&format!("showing window label={}", w.label()));

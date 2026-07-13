@@ -66,6 +66,9 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
 
+            // × 关闭 = 隐藏，禁止销毁 main（否则托盘再也打不开面板）
+            hotkeys::install_main_close_to_hide(&handle);
+
             match tray::setup_tray(&handle) {
                 Ok(()) => {
                     eprintln!("[FuGuang/浮光] 托盘图标已就绪（任务栏右下角 / ^ 隐藏图标区）");
