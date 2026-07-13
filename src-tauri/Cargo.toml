@@ -5,12 +5,7 @@ description = "浮光 — Windows launcher"
 authors = ["vkr"]
 edition = "2021"
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
-
 [lib]
-# The `_lib` suffix may seem redundant but it is necessary
-# to make the lib name unique and wouldn't conflict with the bin name.
-# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "fugang_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
@@ -18,7 +13,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "protocol-asset", "image-png", "image-ico"] }
+# custom-protocol is REQUIRED for production: without it tauri-build sets cfg(dev)
+# and the webview loads http://localhost:1420 (ERR_CONNECTION_REFUSED when not in tauri dev).
+tauri = { version = "2", features = ["custom-protocol", "tray-icon", "protocol-asset", "image-png", "image-ico"] }
 tauri-plugin-shell = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
@@ -40,8 +37,11 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
-    "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
 [dev-dependencies]
 tempfile = "3"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
