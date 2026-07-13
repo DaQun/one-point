@@ -18,19 +18,16 @@ interface NavigatePayload {
 
 function App() {
   const windowLabel = getCurrentWindow().label;
-  // Dedicated fullscreen overlay window (tauri.conf label "screenshot").
   if (windowLabel === "screenshot") {
     return <ScreenshotOverlay />;
   }
-
   return <MainApp />;
 }
 
 function MainApp() {
   const [view, setView] = useState<View>("panel");
   const [showFirstRun, setShowFirstRun] = useState(false);
-  // When true (e.g. BindWizard open), skip hide_panel on focus loss so native
-  // file dialogs do not dismiss the launcher mid-bind. Settings uses view !== "panel".
+  const [openSearchToken, setOpenSearchToken] = useState(0);
   const suppressBlurHideRef = useRef(false);
 
   useEffect(() => {
@@ -40,7 +37,6 @@ function MainApp() {
         const seen = await invoke<boolean>("get_first_run_seen");
         if (!cancelled) setShowFirstRun(!seen);
       } catch (e) {
-        // Fail open: still show IME/hotkey banner if state cannot be read.
         console.error("get_first_run_seen failed", e);
         if (!cancelled) setShowFirstRun(true);
       }
@@ -51,10 +47,8 @@ function MainApp() {
   }, []);
 
   useEffect(() => {
-    // Prefer explicit theme attribute for Tab toggle; seed from system if unset.
     if (!document.documentElement.getAttribute("data-theme")) {
-      const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-      document.documentElement.setAttribute("data-theme", prefersDark ? "dark" : "light");
+      document.documentElement.setAttribute("data-theme", "light");
     }
   }, []);
 
@@ -73,9 +67,6 @@ function MainApp() {
     };
   }, []);
 
-  // Hide panel on blur only after the window has actually been focused once.
-  // Tray clicks often show the window without transferring focus; without this
-  // guard the panel is shown and immediately auto-hidden (looks like "no reaction").
   useEffect(() => {
     if (view !== "panel") return;
     let cancelled = false;
@@ -124,8 +115,10 @@ function MainApp() {
     setShowFirstRun(false);
   }, []);
 
-  const openSettings = useCallback(() => {
-    setView("settings");
+  const openSettings = useCallback(() => setView("settings"), []);
+  const openClipboard = useCallback(() => setView("clipboard"), []);
+  const openScreenshot = useCallback(() => {
+    void invoke("start_screenshot").catch(console.error);
   }, []);
 
   const onSuppressBlurHideChange = useCallback((suppress: boolean) => {
@@ -135,65 +128,116 @@ function MainApp() {
   const isPanel = view === "panel";
 
   return (
-    <main className="container app-shell">
-      <div className="titlebar">
-        <span className="titlebar__title" data-tauri-drag-region>
-          浮光
-        </span>
-        {/* Drag only on title + spacer; keep actions outside so clicks stay reliable. */}
-        <div className="titlebar__drag" data-tauri-drag-region aria-hidden />
-        <div className="titlebar__actions">
-          <button
-            type="button"
-            className="titlebar__btn"
-            title="设置"
-            onClick={() => setView("settings")}
-          >
-            设置
-          </button>
-          <button
-            type="button"
-            className="titlebar__btn"
-            title="隐藏"
-            onClick={() => void invoke("hide_panel").catch(console.error)}
-          >
-            ×
-          </button>
+    <main className={`container app-shell kf-shell${isPanel ? " kf-shell--home" : ""}`}>
+      <header className="kf-topbar">
+        <div className="kf-topbar__brand" data-tauri-drag-region>
+          <span className="kf-topbar__logo" aria-hidden>
+            F
+          </span>
+          <span className="kf-topbar__name">浮光</span>
+          <span className="kf-topbar__badge">Win</span>
         </div>
-      </div>
 
-      {showFirstRun ? (
+        {isPanel ? (
+          <button
+            type="button"
+            className="kf-topbar__search"
+            onClick={() => {
+              setView("panel");
+              setOpenSearchToken((n) => n + 1);
+            }}
+          >
+            <span className="kf-topbar__search-icon" aria-hidden>
+              ⌕
+            </span>
+            <span className="kf-topbar__search-placeholder">
+              搜索应用、文件、网页、命令…
+            </span>
+          </button>
+        ) : (
+          <div className="kf-topbar__search kf-topbar__search--spacer" data-tauri-drag-region />
+        )}
+
+        <div className="kf-topbar__actions">
+          <button
+            type="button"
+            className="kf-topbar__icon"
+            title="主页"
+            onClick={() => setView("panel")}
+          >
+            ▦
+          </button>
+          <button
+            type="button"
+            className="kf-topbar__icon"
+            title="剪贴板"
+            onClick={openClipboard}
+          >
+            📋
+          </button>
+          <button
+            type="button"
+            className="kf-topbar__icon"
+            title="设置"
+            onClick={openSettings}
+          >
+            ⚙
+          </button>
+          <div className="kf-topbar__winbtns">
+            <button
+              type="button"
+              className="kf-topbar__winbtn"
+              title="隐藏"
+              onClick={() => void invoke("hide_panel").catch(console.error)}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="kf-topbar__winbtn kf-topbar__winbtn--close"
+              title="隐藏"
+              onClick={() => void invoke("hide_panel").catch(console.error)}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {showFirstRun && isPanel ? (
         <FirstRunBanner onDismiss={dismissFirstRun} onOpenSettings={openSettings} />
       ) : null}
 
-      {view === "settings" ? (
-        <SettingsPage onBack={() => setView("panel")} />
-      ) : view === "clipboard" ? (
-        <ClipboardPanel onBack={() => setView("panel")} />
-      ) : view === "screenshot" ? (
-        <section className="view-placeholder">
-          <h2>截图</h2>
-          <p>正在打开全屏选区…若未出现可再次触发截图操作。</p>
-          <button
-            type="button"
-            onClick={() => {
-              void invoke("start_screenshot").catch(console.error);
-            }}
-          >
-            开始截图
-          </button>
-          <button type="button" onClick={() => setView("panel")}>
-            返回面板
-          </button>
-        </section>
-      ) : view === "draft" ? (
-        <DraftPanel onBack={() => setView("panel")} />
-      ) : (
-        <PanelPage
-          active={isPanel}
-          onSuppressBlurHideChange={onSuppressBlurHideChange}
-        />
-      )}
+      <div className="kf-body">
+        {view === "settings" ? (
+          <SettingsPage onBack={() => setView("panel")} />
+        ) : view === "clipboard" ? (
+          <ClipboardPanel onBack={() => setView("panel")} />
+        ) : view === "screenshot" ? (
+          <section className="view-placeholder">
+            <h2>截图</h2>
+            <p>正在打开全屏选区…</p>
+            <button type="button" onClick={openScreenshot}>
+              开始截图
+            </button>
+            <button type="button" onClick={() => setView("panel")}>
+              返回
+            </button>
+          </section>
+        ) : view === "draft" ? (
+          <DraftPanel onBack={() => setView("panel")} />
+        ) : (
+          <PanelPage
+            active={isPanel}
+            onSuppressBlurHideChange={onSuppressBlurHideChange}
+            onOpenSettings={openSettings}
+            onOpenClipboard={openClipboard}
+            onOpenScreenshot={openScreenshot}
+            onImportExport={openSettings}
+            openSearchToken={openSearchToken}
+          />
+        )}
+      </div>
     </main>
   );
 }

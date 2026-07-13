@@ -76,9 +76,10 @@ fn ensure_main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     debug_log("main missing — recreating WebviewWindow");
     let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("浮光")
-        .inner_size(720.0, 480.0)
+        .inner_size(1100.0, 780.0)
+        .min_inner_size(900.0, 640.0)
         .resizable(true)
-        .decorations(true)
+        .decorations(false)
         .always_on_top(true)
         .visible(true)
         .center()

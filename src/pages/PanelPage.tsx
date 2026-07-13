@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AppSearch } from "../components/AppSearch";
 import { BindWizard } from "../components/BindWizard";
+import { HomeDock } from "../components/HomeDock";
 import { KeyGrid } from "../components/KeyGrid";
 import { KEY_LAYOUT } from "../lib/keys";
 import type { AppConfig, Binding } from "../lib/types";
@@ -10,13 +11,14 @@ import { defaultAppConfigV1 } from "../lib/types";
 export type PanelMode = "grid" | "search";
 
 export interface PanelPageProps {
-  /** When false, ignore global key handlers (e.g. settings view). */
   active?: boolean;
-  /**
-   * Notify App to skip blur → hide_panel while BindWizard is open
-   * (native file/folder dialog steals focus otherwise).
-   */
   onSuppressBlurHideChange?: (suppress: boolean) => void;
+  onOpenSettings?: () => void;
+  onOpenClipboard?: () => void;
+  onOpenScreenshot?: () => void;
+  onImportExport?: () => void;
+  /** External request to open search (top bar). */
+  openSearchToken?: number;
 }
 
 const KEY_SET = new Set(KEY_LAYOUT.map((k) => k.toUpperCase()));
@@ -29,16 +31,14 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return Boolean(target.closest("input, textarea, select, [contenteditable='true']"));
 }
 
-function toggleTheme(): void {
-  const root = document.documentElement;
-  const current = root.getAttribute("data-theme");
-  const next = current === "dark" ? "light" : "dark";
-  root.setAttribute("data-theme", next);
-}
-
 export function PanelPage({
   active = true,
   onSuppressBlurHideChange,
+  onOpenSettings,
+  onOpenClipboard,
+  onOpenScreenshot,
+  onImportExport,
+  openSearchToken = 0,
 }: PanelPageProps) {
   const [config, setConfig] = useState<AppConfig>(defaultAppConfigV1);
   const [mode, setMode] = useState<PanelMode>("grid");
@@ -47,6 +47,10 @@ export function PanelPage({
   const [ctxMenuOpen, setCtxMenuOpen] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (openSearchToken > 0) setMode("search");
+  }, [openSearchToken]);
 
   const refresh = useCallback(async () => {
     try {
@@ -64,7 +68,6 @@ export function PanelPage({
     void refresh();
   }, [refresh]);
 
-  // Suppress panel blur-hide while BindWizard is open (native open() dialog).
   useEffect(() => {
     const suppress = wizardKey != null;
     onSuppressBlurHideChange?.(suppress);
@@ -113,18 +116,19 @@ export function PanelPage({
       }
 
       if (isEditableTarget(e.target) && e.key !== "Escape") {
-        return;
-      }
-
-      if (e.key === "Tab") {
-        e.preventDefault();
-        toggleTheme();
+        // Top search box: Enter opens full search
+        if (
+          e.key === "Enter" &&
+          e.target instanceof HTMLInputElement &&
+          e.target.classList.contains("kf-topbar__search-input")
+        ) {
+          e.preventDefault();
+          setMode("search");
+        }
         return;
       }
 
       if (e.key === "Escape") {
-        // KeyGrid closes its own menu first (capture + stopImmediatePropagation).
-        // If we still see Esc here with menu open, skip hide_panel.
         if (ctxMenuOpen) {
           e.preventDefault();
           return;
@@ -154,7 +158,6 @@ export function PanelPage({
         const ch = e.key.toUpperCase();
         if (KEY_SET.has(ch)) keyId = ch;
       }
-      // Digit row symbols that may come through as unshifted.
       if (!keyId && (e.key === "-" || e.key === "=")) {
         keyId = e.key;
       }
@@ -170,23 +173,59 @@ export function PanelPage({
   }, [active, closeWizard, ctxMenuOpen, mode, onKeyActivate, wizardKey]);
 
   return (
-    <section className="panel-page">
+    <section className="kf-home">
       {mode === "search" ? (
-        <AppSearch
-          onBack={() => setMode("grid")}
-          onError={(msg) => setStatus(msg)}
-        />
+        <div className="kf-home__search-layer">
+          <AppSearch
+            onBack={() => setMode("grid")}
+            onError={(msg) => setStatus(msg)}
+          />
+        </div>
       ) : (
         <>
+          <header className="kf-section-head">
+            <div>
+              <h2 className="kf-section-head__title">
+                我的键盘
+                <button
+                  type="button"
+                  className="kf-section-head__edit"
+                  title="编辑（占位）"
+                  onClick={() => setStatus("「编辑键盘」即将推出")}
+                >
+                  ✎
+                </button>
+              </h2>
+              <p className="kf-section-head__sub">点击按键快速启动应用、文件、命令或执行操作</p>
+            </div>
+            <div className="kf-section-head__actions">
+              <button
+                type="button"
+                className="kf-pill"
+                onClick={() => setStatus("「编辑键盘」即将推出")}
+              >
+                ✎ 编辑键盘
+              </button>
+              <button
+                type="button"
+                className="kf-pill"
+                onClick={() => onImportExport?.() ?? setStatus("请在设置中导入/导出配置")}
+              >
+                ⇪ 导入/导出
+              </button>
+            </div>
+          </header>
+
           {loading ? <p className="panel-status">加载中…</p> : null}
           {status ? (
-            <p className="panel-status panel-status--error" role="alert">
+            <p className="panel-status" role="status">
               {status}
               <button type="button" className="linkish" onClick={() => setStatus(null)}>
                 关闭
               </button>
             </p>
           ) : null}
+
           <KeyGrid
             bindings={config.bindings}
             onRefresh={refresh}
@@ -194,9 +233,14 @@ export function PanelPage({
             onError={(msg) => setStatus(msg)}
             onMenuOpenChange={setCtxMenuOpen}
           />
-          <p className="panel-hint">
-            左键执行 / 空键绑定 · 右键菜单 · 拖拽交换 · Space 搜索 · Esc 隐藏 · Tab 主题
-          </p>
+
+          <HomeDock
+            onOpenSearch={() => setMode("search")}
+            onOpenSettings={onOpenSettings}
+            onOpenClipboard={onOpenClipboard}
+            onOpenScreenshot={onOpenScreenshot}
+            onPlaceholder={(name) => setStatus(`${name} · 即将推出`)}
+          />
         </>
       )}
 
