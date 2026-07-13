@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 type Phase = "select" | "preview";
 
@@ -26,6 +27,17 @@ export function ScreenshotOverlay() {
   const [busy, setBusy] = useState(false);
   const overlayRef = useRef<HTMLDivElement>(null);
 
+  const resetToSelect = useCallback(() => {
+    setPhase("select");
+    setDragging(false);
+    setOrigin(null);
+    setRect(null);
+    setTempPath(null);
+    setPreviewUrl(null);
+    setStatus(null);
+    setBusy(false);
+  }, []);
+
   useEffect(() => {
     document.documentElement.classList.add("shot-root");
     document.body.classList.add("shot-root");
@@ -34,6 +46,19 @@ export function ScreenshotOverlay() {
       document.body.classList.remove("shot-root");
     };
   }, []);
+
+  // start_screenshot reuses a hidden webview; clear leftover preview state.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listen("screenshot-reset", () => {
+      resetToSelect();
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, [resetToSelect]);
 
   const closeOverlay = useCallback(async () => {
     try {

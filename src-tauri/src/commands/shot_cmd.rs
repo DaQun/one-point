@@ -1,6 +1,6 @@
 //! Tauri commands for region screenshot.
 
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::shot::{self, capture, save};
 use crate::AppState;
@@ -27,6 +27,10 @@ pub fn start_screenshot_inner(app: &AppHandle) -> Result<(), String> {
     shot.show().map_err(|e| format!("显示截图窗口失败: {e}"))?;
     shot.set_focus()
         .map_err(|e| format!("聚焦截图窗口失败: {e}"))?;
+    // Window is reused (hide/show); React state must return to select mode.
+    // Prefer explicit event over focus/show listeners so capture_region re-show
+    // does not wipe preview after a successful capture.
+    let _ = app.emit("screenshot-reset", ());
     Ok(())
 }
 
