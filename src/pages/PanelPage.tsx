@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { AppSearch } from "../components/AppSearch";
 import { BindWizard } from "../components/BindWizard";
 import { KeyGrid } from "../components/KeyGrid";
 import { KEY_LAYOUT } from "../lib/keys";
@@ -154,22 +155,10 @@ export function PanelPage({ active = true }: PanelPageProps) {
   return (
     <section className="panel-page">
       {mode === "search" ? (
-        <div className="app-search-shell" data-mode="search">
-          <div className="app-search-bar">
-            <input
-              type="search"
-              className="app-search-input"
-              placeholder="应用搜索即将接入"
-              autoFocus
-              readOnly
-              aria-label="应用搜索"
-            />
-            <button type="button" className="app-search-back" onClick={() => setMode("grid")}>
-              返回网格
-            </button>
-          </div>
-          <p className="app-search-hint">按 Esc 返回键位网格（搜索功能将在后续版本接入）</p>
-        </div>
+        <AppSearch
+          onBack={() => setMode("grid")}
+          onError={(msg) => setStatus(msg)}
+        />
       ) : (
         <>
           {loading ? <p className="panel-status">加载中…</p> : null}

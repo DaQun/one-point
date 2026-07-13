@@ -1,3 +1,4 @@
+pub mod app_index;
 pub mod commands;
 pub mod core;
 pub mod shell;
@@ -67,6 +68,14 @@ pub fn run() {
                 // Log only — app still starts; user can change hotkeys in settings.
                 eprintln!("hotkey registration on startup failed: {e}");
             }
+
+            // Warm Start Menu app index in the background (memory + disk cache).
+            std::thread::spawn(|| {
+                if let Err(e) = crate::app_index::refresh_index() {
+                    eprintln!("app index refresh failed: {e}");
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -85,6 +94,9 @@ pub fn run() {
             commands::hotkey_cmd::show_panel,
             commands::state_cmd::get_first_run_seen,
             commands::state_cmd::set_first_run_seen,
+            commands::app_index_cmd::search_apps,
+            commands::app_index_cmd::refresh_app_index,
+            commands::app_index_cmd::launch_app_path,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
