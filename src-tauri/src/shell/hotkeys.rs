@@ -8,7 +8,7 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut}
 
 use crate::commands::launch_cmd;
 use crate::core::hotkey_parse::{combo_string, parse_hotkey};
-use crate::core::model::{AppConfig, BindingType};
+use crate::core::model::{ActionId, AppConfig, BindingType};
 use crate::AppState;
 
 fn register_error(combo: &str) -> String {
@@ -126,7 +126,10 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut) {
         }
 
         // Action bindings need UI — show window first (no panel navigate).
-        if binding.binding_type == BindingType::Action {
+        // Screenshot opens its own fullscreen overlay; do not flash main.
+        if binding.binding_type == BindingType::Action
+            && !matches!(binding.action, Some(ActionId::Screenshot))
+        {
             show_main(app);
         }
 

@@ -3,6 +3,7 @@ pub mod clip;
 pub mod commands;
 pub mod core;
 pub mod shell;
+pub mod shot;
 
 use std::sync::Mutex;
 
@@ -129,6 +130,12 @@ pub fn run() {
             commands::clip_cmd::is_clip_paused,
             commands::clip_cmd::copy_clip_to_clipboard,
             commands::clip_cmd::paste_clip,
+            commands::shot_cmd::start_screenshot,
+            commands::shot_cmd::cancel_screenshot,
+            commands::shot_cmd::capture_region,
+            commands::shot_cmd::save_screenshot,
+            commands::shot_cmd::copy_image_file_to_clipboard,
+            commands::shot_cmd::finish_screenshot,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

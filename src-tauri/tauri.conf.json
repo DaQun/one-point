@@ -22,6 +22,18 @@
         "center": true,
         "alwaysOnTop": true,
         "skipTaskbar": true
+      },
+      {
+        "label": "screenshot",
+        "title": "浮光截图",
+        "fullscreen": true,
+        "transparent": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "visible": false,
+        "skipTaskbar": true,
+        "resizable": false,
+        "focus": false
       }
     ],
     "trayIcon": {
@@ -31,7 +43,11 @@
       "tooltip": "浮光"
     },
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["**"]
+      }
     }
   },
   "bundle": {

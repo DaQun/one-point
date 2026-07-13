@@ -1053,3 +1053,145 @@ a {
   color: var(--accent);
   text-decoration: inherit;
 }
+
+/* —— screenshot overlay (second webview window) —— */
+html.shot-root,
+body.shot-root {
+  background: transparent !important;
+  margin: 0;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+}
+
+html.shot-root #root {
+  background: transparent !important;
+  min-height: 100%;
+  width: 100%;
+  height: 100%;
+}
+
+.shot-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  cursor: crosshair;
+  user-select: none;
+  background: transparent;
+  z-index: 9999;
+}
+
+.shot-overlay--preview {
+  cursor: default;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.shot-mask {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+.shot-rect {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid #5eb1ff;
+  background: transparent;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Hide full mask when rect is drawing so hole+shadow works cleanly */
+.shot-overlay:has(.shot-rect) .shot-mask {
+  display: none;
+}
+
+.shot-hint {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.4rem 0.9rem;
+  border-radius: 999px;
+  background: rgba(20, 24, 32, 0.82);
+  color: #f0f2f5;
+  font-size: 0.88rem;
+  pointer-events: none;
+  z-index: 2;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.shot-hint__size {
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+
+.shot-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: min(92vw, 960px);
+  max-height: 92vh;
+  padding: 0.75rem;
+  border-radius: 12px;
+  background: var(--bg-elevated, #252a33);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.shot-preview__img {
+  max-width: min(88vw, 920px);
+  max-height: min(70vh, 720px);
+  object-fit: contain;
+  border-radius: 8px;
+  background: #111;
+}
+
+.shot-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+}
+
+.shot-toolbar button {
+  min-width: 4.5rem;
+  padding: 0.45em 1em;
+  font-size: 0.92rem;
+}
+
+.shot-toolbar__close {
+  opacity: 0.9;
+}
+
+.shot-status {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--fg-muted, #a0a8b5);
+  text-align: center;
+  word-break: break-all;
+  max-width: 36rem;
+}
+
+.shot-status--float {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.4rem 0.85rem;
+  border-radius: 8px;
+  background: rgba(20, 24, 32, 0.88);
+  color: #f0f2f5;
+  z-index: 3;
+  pointer-events: none;
+}

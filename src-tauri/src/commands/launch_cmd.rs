@@ -76,6 +76,11 @@ pub fn run_binding(app: &AppHandle, binding: &Binding) -> Result<(), String> {
 }
 
 fn execute_action_inner(app: &AppHandle, action: &ActionId) -> Result<(), String> {
+    // Screenshot uses a dedicated fullscreen overlay window (not main view).
+    if matches!(action, ActionId::Screenshot) {
+        return crate::commands::shot_cmd::start_screenshot_inner(app);
+    }
+
     let view = action_view(action);
     app.emit(
         "navigate",

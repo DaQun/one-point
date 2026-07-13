@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ClipboardPanel } from "./components/ClipboardPanel";
+import { ScreenshotOverlay } from "./components/ScreenshotOverlay";
 import { FirstRunBanner } from "./pages/FirstRunPage";
 import { PanelPage } from "./pages/PanelPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -14,6 +16,16 @@ interface NavigatePayload {
 }
 
 function App() {
+  const windowLabel = getCurrentWindow().label;
+  // Dedicated fullscreen overlay window (tauri.conf label "screenshot").
+  if (windowLabel === "screenshot") {
+    return <ScreenshotOverlay />;
+  }
+
+  return <MainApp />;
+}
+
+function MainApp() {
   const [view, setView] = useState<View>("panel");
   const [showFirstRun, setShowFirstRun] = useState(false);
 
@@ -108,9 +120,25 @@ function App() {
         <SettingsPage onBack={() => setView("panel")} />
       ) : view === "clipboard" ? (
         <ClipboardPanel onBack={() => setView("panel")} />
-      ) : view === "screenshot" || view === "draft" ? (
+      ) : view === "screenshot" ? (
         <section className="view-placeholder">
-          <h2>{view === "screenshot" ? "截图" : "草稿"}</h2>
+          <h2>截图</h2>
+          <p>正在打开全屏选区…若未出现可再次触发截图操作。</p>
+          <button
+            type="button"
+            onClick={() => {
+              void invoke("start_screenshot").catch(console.error);
+            }}
+          >
+            开始截图
+          </button>
+          <button type="button" onClick={() => setView("panel")}>
+            返回面板
+          </button>
+        </section>
+      ) : view === "draft" ? (
+        <section className="view-placeholder">
+          <h2>草稿</h2>
           <p>此功能将在后续任务接入。</p>
           <button type="button" onClick={() => setView("panel")}>
             返回面板
