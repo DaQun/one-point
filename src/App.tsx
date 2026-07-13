@@ -72,10 +72,12 @@ function App() {
 
   return (
     <main className="container app-shell">
-      <div className="titlebar" data-tauri-drag-region>
+      <div className="titlebar">
         <span className="titlebar__title" data-tauri-drag-region>
           浮光
         </span>
+        {/* Drag only on title + spacer; keep actions outside so clicks stay reliable. */}
+        <div className="titlebar__drag" data-tauri-drag-region aria-hidden />
         <div className="titlebar__actions">
           <button
             type="button"

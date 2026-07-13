@@ -9,6 +9,8 @@ export interface KeyGridProps {
   onRefresh: () => void | Promise<void>;
   onOpenWizard: (keyId: string, existing?: Binding) => void;
   onError?: (message: string) => void;
+  /** Notify parent when the context menu opens/closes (Esc layering). */
+  onMenuOpenChange?: (open: boolean) => void;
 }
 
 interface MenuState {
@@ -17,7 +19,13 @@ interface MenuState {
   y: number;
 }
 
-export function KeyGrid({ bindings, onRefresh, onOpenWizard, onError }: KeyGridProps) {
+export function KeyGrid({
+  bindings,
+  onRefresh,
+  onOpenWizard,
+  onError,
+  onMenuOpenChange,
+}: KeyGridProps) {
   const byKey = useMemo(() => {
     const map = new Map<string, Binding>();
     for (const b of bindings) {
@@ -29,6 +37,10 @@ export function KeyGrid({ bindings, onRefresh, onOpenWizard, onError }: KeyGridP
   const [dragFrom, setDragFrom] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
+
+  const closeMenu = useCallback(() => {
+    setMenu(null);
+  }, []);
 
   const resolve = useCallback(
     (keyId: string) => byKey.get(keyId.toUpperCase()),
@@ -46,7 +58,7 @@ export function KeyGrid({ bindings, onRefresh, onOpenWizard, onError }: KeyGridP
 
   const handleActivate = useCallback(
     async (keyId: string) => {
-      setMenu(null);
+      closeMenu();
       const binding = resolve(keyId);
       if (binding) {
         try {
@@ -58,12 +70,12 @@ export function KeyGrid({ bindings, onRefresh, onOpenWizard, onError }: KeyGridP
         onOpenWizard(keyId);
       }
     },
-    [onOpenWizard, report, resolve],
+    [closeMenu, onOpenWizard, report, resolve],
   );
 
   const handleRemove = useCallback(
     async (keyId: string) => {
-      setMenu(null);
+      closeMenu();
       try {
         await invoke("remove_binding", { key: keyId });
         await onRefresh();
@@ -71,7 +83,7 @@ export function KeyGrid({ bindings, onRefresh, onOpenWizard, onError }: KeyGridP
         report(e, "删除绑定失败");
       }
     },
-    [onRefresh, report],
+    [closeMenu, onRefresh, report],
   );
 
   const handleSwap = useCallback(
@@ -88,18 +100,30 @@ export function KeyGrid({ bindings, onRefresh, onOpenWizard, onError }: KeyGridP
   );
 
   useEffect(() => {
+    onMenuOpenChange?.(menu != null);
+    return () => {
+      // Avoid leaving parent stuck with open=true if we unmount while menu is shown.
+      if (menu != null) onMenuOpenChange?.(false);
+    };
+  }, [menu, onMenuOpenChange]);
+
+  useEffect(() => {
     if (!menu) return;
-    const close = () => setMenu(null);
+    const close = () => closeMenu();
+    // Capture phase + stopImmediatePropagation so PanelPage Esc does not hide_panel.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenu(null);
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeMenu();
     };
     window.addEventListener("click", close);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
       window.removeEventListener("click", close);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
     };
-  }, [menu]);
+  }, [menu, closeMenu]);
 
   const menuBinding = menu ? resolve(menu.keyId) : undefined;
 
@@ -162,7 +186,7 @@ export function KeyGrid({ bindings, onRefresh, onOpenWizard, onError }: KeyGridP
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setMenu(null);
+                  closeMenu();
                   onOpenWizard(menu.keyId, menuBinding);
                 }}
               >
@@ -182,7 +206,7 @@ export function KeyGrid({ bindings, onRefresh, onOpenWizard, onError }: KeyGridP
               type="button"
               role="menuitem"
               onClick={() => {
-                setMenu(null);
+                closeMenu();
                 onOpenWizard(menu.keyId);
               }}
             >

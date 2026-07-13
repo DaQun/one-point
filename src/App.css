@@ -110,11 +110,21 @@ body,
   font-weight: 600;
   font-size: 0.95rem;
   letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+/* Spacer carries data-tauri-drag-region; actions stay outside. */
+.titlebar__drag {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0.5rem;
+  cursor: default;
 }
 
 .titlebar__actions {
   display: flex;
   gap: 0.35rem;
+  flex-shrink: 0;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }

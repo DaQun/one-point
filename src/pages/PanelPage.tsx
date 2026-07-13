@@ -35,6 +35,7 @@ export function PanelPage({ active = true }: PanelPageProps) {
   const [mode, setMode] = useState<PanelMode>("grid");
   const [wizardKey, setWizardKey] = useState<string | null>(null);
   const [wizardInitial, setWizardInitial] = useState<Binding | undefined>();
+  const [ctxMenuOpen, setCtxMenuOpen] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -104,6 +105,12 @@ export function PanelPage({ active = true }: PanelPageProps) {
       }
 
       if (e.key === "Escape") {
+        // KeyGrid closes its own menu first (capture + stopImmediatePropagation).
+        // If we still see Esc here with menu open, skip hide_panel.
+        if (ctxMenuOpen) {
+          e.preventDefault();
+          return;
+        }
         e.preventDefault();
         if (mode === "search") {
           setMode("grid");
@@ -142,7 +149,7 @@ export function PanelPage({ active = true }: PanelPageProps) {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, closeWizard, mode, onKeyActivate, wizardKey]);
+  }, [active, closeWizard, ctxMenuOpen, mode, onKeyActivate, wizardKey]);
 
   return (
     <section className="panel-page">
@@ -179,6 +186,7 @@ export function PanelPage({ active = true }: PanelPageProps) {
             onRefresh={refresh}
             onOpenWizard={openWizard}
             onError={(msg) => setStatus(msg)}
+            onMenuOpenChange={setCtxMenuOpen}
           />
           <p className="panel-hint">
             左键执行 / 空键绑定 · 右键菜单 · 拖拽交换 · Space 搜索 · Esc 隐藏 · Tab 主题
