@@ -1,0 +1,176 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BindingType {
+    App,
+    Folder,
+    Url,
+    Action,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionId {
+    Clipboard,
+    Screenshot,
+    Draft,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Binding {
+    pub key: String,
+    #[serde(rename = "type")]
+    pub binding_type: BindingType,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub action: Option<ActionId>,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HotkeySettings {
+    pub summon: String,
+    pub direct_modifier: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GeneralSettings {
+    pub clipboard_limit: u32,
+    pub screenshot_dir: String,
+    pub launch_on_startup: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AppConfig {
+    pub version: u32,
+    pub hotkeys: HotkeySettings,
+    pub theme: String,
+    pub bindings: Vec<Binding>,
+    pub settings: GeneralSettings,
+}
+
+impl AppConfig {
+    pub fn default_v1() -> Self {
+        Self {
+            version: 1,
+            hotkeys: HotkeySettings {
+                summon: "Ctrl+Space".into(),
+                direct_modifier: "Ctrl".into(),
+            },
+            theme: "system".into(),
+            bindings: vec![],
+            settings: GeneralSettings {
+                clipboard_limit: 100,
+                screenshot_dir: String::new(),
+                launch_on_startup: false,
+            },
+        }
+    }
+
+    pub fn binding_for_key(&self, key: &str) -> Option<&Binding> {
+        let k = key.to_uppercase();
+        self.bindings.iter().find(|b| b.key.to_uppercase() == k)
+    }
+
+    pub fn upsert_binding(&mut self, binding: Binding) {
+        let k = binding.key.to_uppercase();
+        if let Some(existing) = self.bindings.iter_mut().find(|b| b.key.to_uppercase() == k) {
+            *existing = binding;
+        } else {
+            self.bindings.push(binding);
+        }
+    }
+
+    pub fn remove_binding(&mut self, key: &str) {
+        let k = key.to_uppercase();
+        self.bindings.retain(|b| b.key.to_uppercase() != k);
+    }
+
+    pub fn swap_bindings(&mut self, key_a: &str, key_b: &str) {
+        let a = key_a.to_uppercase();
+        let b = key_b.to_uppercase();
+        let mut bind_a = None;
+        let mut bind_b = None;
+        for bdg in &self.bindings {
+            if bdg.key.to_uppercase() == a {
+                bind_a = Some(bdg.clone());
+            }
+            if bdg.key.to_uppercase() == b {
+                bind_b = Some(bdg.clone());
+            }
+        }
+        self.remove_binding(&a);
+        self.remove_binding(&b);
+        if let Some(mut x) = bind_a {
+            x.key = b.clone();
+            self.bindings.push(x);
+        }
+        if let Some(mut y) = bind_b {
+            y.key = a;
+            self.bindings.push(y);
+        }
+    }
+}
+
+pub const KEY_LAYOUT: &[&str] = &[
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=",
+    "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P",
+    "A", "S", "D", "F", "G", "H", "J", "K", "L",
+    "Z", "X", "C", "V", "B", "N", "M",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_summon_is_ctrl_space() {
+        let c = AppConfig::default_v1();
+        assert_eq!(c.hotkeys.summon, "Ctrl+Space");
+        assert_eq!(c.hotkeys.direct_modifier, "Ctrl");
+        assert_eq!(c.settings.clipboard_limit, 100);
+    }
+
+    #[test]
+    fn upsert_and_find_binding_case_insensitive() {
+        let mut c = AppConfig::default_v1();
+        c.upsert_binding(Binding {
+            key: "c".into(),
+            binding_type: BindingType::Action,
+            path: None,
+            url: None,
+            action: Some(ActionId::Clipboard),
+            title: "剪贴".into(),
+        });
+        assert!(c.binding_for_key("C").is_some());
+        assert_eq!(c.binding_for_key("C").unwrap().title, "剪贴");
+    }
+
+    #[test]
+    fn swap_bindings_exchanges_keys() {
+        let mut c = AppConfig::default_v1();
+        c.upsert_binding(Binding {
+            key: "A".into(),
+            binding_type: BindingType::Url,
+            path: None,
+            url: Some("https://a.test".into()),
+            action: None,
+            title: "A".into(),
+        });
+        c.upsert_binding(Binding {
+            key: "B".into(),
+            binding_type: BindingType::Url,
+            path: None,
+            url: Some("https://b.test".into()),
+            action: None,
+            title: "B".into(),
+        });
+        c.swap_bindings("A", "B");
+        assert_eq!(c.binding_for_key("A").unwrap().url.as_deref(), Some("https://b.test"));
+        assert_eq!(c.binding_for_key("B").unwrap().url.as_deref(), Some("https://a.test"));
+    }
+}
