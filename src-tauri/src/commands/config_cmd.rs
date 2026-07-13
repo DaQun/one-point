@@ -6,9 +6,13 @@ use crate::shell::hotkeys::HotkeyManager;
 use crate::shell::startup;
 use crate::AppState;
 
+fn lock_err(e: impl std::fmt::Display) -> String {
+    format!("配置锁失败: {e}")
+}
+
 #[tauri::command]
 pub fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
-    Ok(state.config.lock().map_err(|e| e.to_string())?.clone())
+    Ok(state.config.lock().map_err(lock_err)?.clone())
 }
 
 #[tauri::command]
@@ -19,7 +23,7 @@ pub fn save_config(
 ) -> Result<(), String> {
     config_io::save_config(&config)?;
     {
-        let mut guard = state.config.lock().map_err(|e| e.to_string())?;
+        let mut guard = state.config.lock().map_err(lock_err)?;
         *guard = config.clone();
     }
     HotkeyManager::register_all(&app, &config)
@@ -27,7 +31,7 @@ pub fn save_config(
 
 #[tauri::command]
 pub fn export_config(state: State<'_, AppState>) -> Result<String, String> {
-    let guard = state.config.lock().map_err(|e| e.to_string())?;
+    let guard = state.config.lock().map_err(lock_err)?;
     config_io::export_config_json(&guard)
 }
 
@@ -40,13 +44,13 @@ pub fn import_config(
     let cfg = config_io::import_config_json(&json)?;
     config_io::save_config(&cfg)?;
     {
-        let mut guard = state.config.lock().map_err(|e| e.to_string())?;
+        let mut guard = state.config.lock().map_err(lock_err)?;
         *guard = cfg.clone();
     }
     HotkeyManager::register_all(&app, &cfg)?;
     // Keep OS Run key in sync with imported preference (best-effort).
     if let Err(e) = startup::set_launch_on_startup(cfg.settings.launch_on_startup) {
-        eprintln!("import_config: set_launch_on_startup failed: {e}");
+        eprintln!("[FuGuang/浮光] 导入配置后同步开机启动失败: {e}");
     }
     Ok(cfg)
 }
@@ -64,7 +68,7 @@ pub fn set_launch_on_startup(
     enabled: bool,
 ) -> Result<(), String> {
     startup::set_launch_on_startup(enabled)?;
-    let mut guard = state.config.lock().map_err(|e| e.to_string())?;
+    let mut guard = state.config.lock().map_err(lock_err)?;
     guard.settings.launch_on_startup = enabled;
     let cfg = guard.clone();
     drop(guard);

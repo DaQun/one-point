@@ -70,6 +70,29 @@ function MainApp() {
     };
   }, []);
 
+  // Launcher polish: hide main panel when it loses focus (panel view only).
+  // Longer-lived views (settings / clipboard / draft) stay open on blur.
+  useEffect(() => {
+    if (view !== "panel") return;
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    const win = getCurrentWindow();
+    win.onFocusChanged(({ payload: focused }) => {
+      if (cancelled || focused) return;
+      void invoke("hide_panel").catch((err) => console.error("hide_panel on blur", err));
+    }).then((fn) => {
+      if (cancelled) {
+        fn();
+        return;
+      }
+      unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [view]);
+
   const dismissFirstRun = useCallback(async () => {
     try {
       await invoke("set_first_run_seen", { seen: true });

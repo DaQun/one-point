@@ -50,7 +50,7 @@ impl HotkeyManager {
     /// Unregister every shortcut owned by this app.
     pub fn unregister_all(app: &AppHandle) {
         if let Err(e) = app.global_shortcut().unregister_all() {
-            eprintln!("unregister_all hotkeys: {e}");
+            eprintln!("[FuGuang/浮光] 注销热键失败: {e}");
         }
     }
 
@@ -134,7 +134,7 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut) {
         }
 
         if let Err(e) = launch_cmd::run_binding(app, binding) {
-            eprintln!("direct hotkey execute failed ({combo}): {e}");
+            eprintln!("[FuGuang/浮光] 直达热键执行失败（{combo}）: {e}");
         }
         return;
     }

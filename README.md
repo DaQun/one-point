@@ -1,14 +1,58 @@
 # 浮光 (FuGuang)
 
-Windows V1 启动器：Ctrl+Space 唤起 + 键位绑定直达 + 剪贴历史 + 选区截图 + 草稿。
+Windows V1 启动器：`Ctrl+Space` 唤起 + 键位绑定直达 + 剪贴历史 + 选区截图标注 + 草稿。
 
-## 技术栈
+## 功能
 
-- **桌面壳:** [Tauri 2](https://tauri.app/)
-- **前端:** React + TypeScript + Vite
-- **后端:** Rust（纯逻辑 `cargo test`）
+| 能力 | 说明 |
+|------|------|
+| **面板唤起** | 默认 `Ctrl+Space` 显示启动器；`Esc` / 失焦隐藏 |
+| **键位绑定** | 网格绑定 App / 文件夹 / 网页 / 内置操作；拖拽交换；右键菜单 |
+| **直达热键** | 默认修饰键 `Ctrl` + 已绑定键，不弹面板直接执行 |
+| **应用搜索** | 面板内 `Space` 搜索开始菜单应用并启动 |
+| **剪贴历史** | 文本与图片历史、搜索筛选、收藏、贴回（失败则「已复制」） |
+| **选区截图** | 全屏选区 → 矩形/箭头/文字/马赛克标注 → 复制或保存 |
+| **草稿** | 多单元格草稿，简单算式求值，Enter 复制 |
+| **托盘常驻** | 显示面板 / 设置 / 重新注册热键 / 退出 |
+| **开机启动** | 设置中可选（HKCU Run） |
+| **配置迁移** | 设置页导出 / 导入 `config.json` |
 
-## 开发
+## 默认热键
+
+| 项 | 默认值 |
+|----|--------|
+| 唤起面板 | **`Ctrl+Space`** |
+| 直达修饰键 | **`Ctrl`**（即 `Ctrl+A`… 触发已绑定键） |
+
+可在 **设置** 中修改。若注册失败，托盘菜单可选 **重新注册热键**。
+
+### 与输入法冲突
+
+Windows 上 **`Ctrl+Space` 常被输入法占用**（切换中英文）。首次启动会提示；若唤起无效：
+
+1. 在输入法/系统设置中关闭该快捷键，或  
+2. 在浮光 **设置** 中改成其他组合（如 `Alt+Space`），或  
+3. 托盘 → **重新注册热键**（改键或冲突解除后）
+
+## 安装
+
+### 安装包（推荐）
+
+发布构建生成 NSIS 安装程序：
+
+```powershell
+npm install
+npm run tauri build
+```
+
+产物路径：
+
+- 安装包：`src-tauri/target/release/bundle/nsis/*-setup.exe`
+- 可执行文件：`src-tauri/target/release/fugang.exe`（或产品名对应二进制）
+
+双击 `-setup.exe` 安装（默认当前用户，无需管理员）。需要 **WebView2** 运行时（Win10/11 通常已自带）。
+
+### 开发运行
 
 ```powershell
 npm install
@@ -25,12 +69,25 @@ npm run dev
 
 ```powershell
 cd src-tauri
-cargo test default_summon_is_ctrl_space upsert_and_find_binding_case_insensitive swap_bindings_exchanges_keys -- --nocapture
+cargo test -- --nocapture
 ```
 
-## 配置
+## 配置目录
 
-后续运行时配置目录：`%APPDATA%\FuGuang\`
+运行时数据：`%APPDATA%\FuGuang\`
+
+| 文件 | 用途 |
+|------|------|
+| `config.json` | 热键、绑定、主题、设置 |
+| `state.json` | 首次运行提示等 UI 状态 |
+| `draft.json` | 草稿单元格 |
+| 剪贴缓存目录 | 剪贴历史元数据与图片 |
+
+## 技术栈
+
+- **桌面壳:** [Tauri 2](https://tauri.app/)
+- **前端:** React + TypeScript + Vite
+- **后端:** Rust（纯逻辑 `cargo test`）
 
 ## 标识
 
@@ -40,3 +97,8 @@ cargo test default_summon_is_ctrl_space upsert_and_find_binding_case_insensitive
 | identifier | `me.vkr.fugang` |
 | 默认唤起 | `Ctrl+Space` |
 | 默认直达修饰键 | `Ctrl` |
+| 安装包 | NSIS（`bundle.targets: ["nsis"]`） |
+
+## 验收清单
+
+手动发布验收见 [docs/superpowers/plans/v1-qa-checklist.md](docs/superpowers/plans/v1-qa-checklist.md)。

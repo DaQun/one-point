@@ -1,6 +1,7 @@
 use tauri::{AppHandle, Emitter, State};
 
 use crate::core::model::{ActionId, Binding, BindingType};
+use crate::shell::hotkeys;
 use crate::AppState;
 
 /// Navigate payload for frontend view routing.
@@ -33,6 +34,9 @@ fn launch_app(path: &str) -> Result<(), String> {
 }
 
 /// Run a binding (app / folder / url / action). Used by commands and hotkeys.
+///
+/// External launches (app/folder/url) hide the launcher so focus can return to
+/// the target. Actions that need UI keep or open main (screenshot uses overlay).
 pub fn run_binding(app: &AppHandle, binding: &Binding) -> Result<(), String> {
     match binding.binding_type {
         BindingType::App => {
@@ -42,7 +46,9 @@ pub fn run_binding(app: &AppHandle, binding: &Binding) -> Result<(), String> {
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "路径不能为空".to_string())?;
-            launch_app(path)
+            launch_app(path)?;
+            hotkeys::hide_panel(app);
+            Ok(())
         }
         BindingType::Folder => {
             let path = binding
@@ -54,7 +60,9 @@ pub fn run_binding(app: &AppHandle, binding: &Binding) -> Result<(), String> {
             if !std::path::Path::new(path).exists() {
                 return Err(format!("路径不存在: {path}"));
             }
-            open_target(path)
+            open_target(path)?;
+            hotkeys::hide_panel(app);
+            Ok(())
         }
         BindingType::Url => {
             let url = binding
@@ -63,7 +71,9 @@ pub fn run_binding(app: &AppHandle, binding: &Binding) -> Result<(), String> {
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "URL 不能为空".to_string())?;
-            open_target(url)
+            open_target(url)?;
+            hotkeys::hide_panel(app);
+            Ok(())
         }
         BindingType::Action => {
             let action = binding
@@ -98,7 +108,10 @@ pub fn execute_binding(
     key: String,
 ) -> Result<(), String> {
     let binding = {
-        let guard = state.config.lock().map_err(|e| e.to_string())?;
+        let guard = state
+            .config
+            .lock()
+            .map_err(|e| format!("配置锁失败: {e}"))?;
         guard
             .binding_for_key(&key)
             .cloned()

@@ -37,7 +37,7 @@ pub fn load_state() -> AppUiState {
     match fs::read_to_string(&path) {
         Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
         Err(e) => {
-            eprintln!("read state.json: {e}");
+            eprintln!("[FuGuang/浮光] 读取 state.json 失败: {e}");
             AppUiState::default()
         }
     }
@@ -45,10 +45,10 @@ pub fn load_state() -> AppUiState {
 
 pub fn save_state(state: &AppUiState) -> Result<(), String> {
     let dir = config_dir();
-    fs::create_dir_all(&dir).map_err(|e| format!("create state dir: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("创建状态目录失败: {e}"))?;
     let json =
-        serde_json::to_string_pretty(state).map_err(|e| format!("serialize state: {e}"))?;
-    fs::write(state_path(), json).map_err(|e| format!("write state: {e}"))
+        serde_json::to_string_pretty(state).map_err(|e| format!("序列化状态失败: {e}"))?;
+    fs::write(state_path(), json).map_err(|e| format!("写入状态失败: {e}"))
 }
 
 #[cfg(test)]

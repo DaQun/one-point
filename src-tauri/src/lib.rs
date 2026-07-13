@@ -23,7 +23,7 @@ pub struct AppState {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let config = config_io::load_config().unwrap_or_else(|e| {
-        eprintln!("failed to load config, using defaults: {e}");
+        eprintln!("[FuGuang/浮光] 加载配置失败，使用默认配置: {e}");
         AppConfig::default_v1()
     });
 
@@ -83,14 +83,15 @@ pub fn run() {
                     .unwrap_or_else(|_| AppConfig::default_v1())
             };
             if let Err(e) = HotkeyManager::register_all(&handle, &cfg) {
-                // Log only — app still starts; user can change hotkeys in settings.
-                eprintln!("hotkey registration on startup failed: {e}");
+                // Log only — app still starts; user can change hotkeys in settings
+                // or use tray「重新注册热键」.
+                eprintln!("[FuGuang/浮光] 启动时热键注册失败: {e}");
             }
 
             // Warm Start Menu app index in the background (memory + disk cache).
             std::thread::spawn(|| {
                 if let Err(e) = crate::app_index::refresh_index() {
-                    eprintln!("app index refresh failed: {e}");
+                    eprintln!("[FuGuang/浮光] 应用索引刷新失败: {e}");
                 }
             });
 
@@ -143,5 +144,5 @@ pub fn run() {
             commands::draft_cmd::copy_draft_text,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .expect("启动浮光失败");
 }

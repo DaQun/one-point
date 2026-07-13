@@ -23,30 +23,27 @@ pub fn load_config() -> Result<AppConfig, String> {
         save_config(&cfg)?;
         return Ok(cfg);
     }
-    let content = fs::read_to_string(&path).map_err(|e| format!("read config: {e}"))?;
+    let content = fs::read_to_string(&path).map_err(|e| format!("读取配置失败: {e}"))?;
     import_config_json(&content)
 }
 
 pub fn save_config(cfg: &AppConfig) -> Result<(), String> {
     let dir = config_dir();
-    fs::create_dir_all(&dir).map_err(|e| format!("create config dir: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("创建配置目录失败: {e}"))?;
     let json = export_config_json(cfg)?;
-    fs::write(config_path(), json).map_err(|e| format!("write config: {e}"))
+    fs::write(config_path(), json).map_err(|e| format!("写入配置失败: {e}"))
 }
 
 pub fn export_config_json(cfg: &AppConfig) -> Result<String, String> {
-    serde_json::to_string_pretty(cfg).map_err(|e| format!("serialize config: {e}"))
+    serde_json::to_string_pretty(cfg).map_err(|e| format!("序列化配置失败: {e}"))
 }
 
 /// Parse config JSON. Requires `version >= 1`. Unknown fields are ignored by serde.
 pub fn import_config_json(json: &str) -> Result<AppConfig, String> {
     let cfg: AppConfig =
-        serde_json::from_str(json).map_err(|e| format!("invalid config json: {e}"))?;
+        serde_json::from_str(json).map_err(|e| format!("配置 JSON 无效: {e}"))?;
     if cfg.version < 1 {
-        return Err(format!(
-            "config version must be >= 1, got {}",
-            cfg.version
-        ));
+        return Err(format!("配置版本须 ≥ 1，当前为 {}", cfg.version));
     }
     Ok(cfg)
 }

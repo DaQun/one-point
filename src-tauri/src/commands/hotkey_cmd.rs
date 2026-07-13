@@ -5,10 +5,14 @@ use crate::core::hotkey_parse::parse_hotkey;
 use crate::shell::hotkeys::{self, HotkeyManager};
 use crate::AppState;
 
+fn lock_err(e: impl std::fmt::Display) -> String {
+    format!("配置锁失败: {e}")
+}
+
 /// Re-register all hotkeys from the current in-memory config.
 #[tauri::command]
 pub fn reregister_hotkeys(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let config = state.config.lock().map_err(|e| e.to_string())?.clone();
+    let config = state.config.lock().map_err(lock_err)?.clone();
     HotkeyManager::register_all(&app, &config)
 }
 
@@ -29,26 +33,24 @@ pub fn set_hotkeys(
     let sample = format!("{}+A", direct_modifier.trim());
     let _ = parse_hotkey(&sample).map_err(|e| format!("直达修饰键无效: {e}"))?;
 
-    let old_config = state.config.lock().map_err(|e| e.to_string())?.clone();
+    let old_config = state.config.lock().map_err(lock_err)?.clone();
 
     {
-        let mut guard = state.config.lock().map_err(|e| e.to_string())?;
+        let mut guard = state.config.lock().map_err(lock_err)?;
         guard.hotkeys.summon = summon;
         guard.hotkeys.direct_modifier = direct_modifier;
     }
 
-    let new_config = state.config.lock().map_err(|e| e.to_string())?.clone();
+    let new_config = state.config.lock().map_err(lock_err)?.clone();
 
     if let Err(e) = HotkeyManager::register_all(&app, &new_config) {
         // Roll back memory + re-apply previous registrations.
         {
-            let mut guard = state.config.lock().map_err(|err| err.to_string())?;
+            let mut guard = state.config.lock().map_err(lock_err)?;
             *guard = old_config.clone();
         }
         if let Err(restore_err) = HotkeyManager::register_all(&app, &old_config) {
-            return Err(format!(
-                "{e}；且恢复原热键注册失败：{restore_err}"
-            ));
+            return Err(format!("{e}；且恢复原热键注册失败：{restore_err}"));
         }
         return Err(e);
     }
