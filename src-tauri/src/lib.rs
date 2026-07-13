@@ -15,6 +15,7 @@ use crate::core::config_io;
 use crate::core::model::AppConfig;
 use crate::shell::hotkeys::{self, HotkeyManager};
 use crate::shell::{single_instance, tray};
+use crate::shell::tray::TrayState;
 
 pub struct AppState {
     pub config: Mutex<AppConfig>,
@@ -43,6 +44,9 @@ pub fn run() {
         )
         .manage(AppState {
             config: Mutex::new(config.clone()),
+        })
+        .manage(TrayState {
+            icon: Mutex::new(None),
         })
         .manage({
             let limit = config.settings.clipboard_limit.max(1) as usize;

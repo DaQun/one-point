@@ -3,7 +3,10 @@
 //! Approach: register summon + per-binding direct combos at setup / re-register.
 //! A single plugin handler dispatches on press by matching against live `AppConfig`.
 
-use tauri::{AppHandle, Emitter, Manager};
+use std::fs::OpenOptions;
+use std::io::Write;
+
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
 use crate::commands::launch_cmd;
@@ -20,25 +23,121 @@ fn to_shortcut(mods: Modifiers, code: Code) -> Shortcut {
     Shortcut::new(mods_opt, code)
 }
 
-/// Show main window, focus, and navigate frontend to panel view.
-///
-/// Windows tray clicks often fail to transfer foreground; we unminimize,
-/// pin always-on-top, then focus so the panel is actually visible.
-pub fn show_panel(app: &AppHandle) {
+/// Append a line to %APPDATA%\\FuGuang\\tray-debug.log (best-effort).
+pub fn debug_log(msg: &str) {
+    let line = format!("{:?} {}\n", std::time::SystemTime::now(), msg);
+    eprintln!("[FuGuang/浮光] {msg}");
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let path = std::path::Path::new(&appdata)
+            .join("FuGuang")
+            .join("tray-debug.log");
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+            let _ = f.write_all(line.as_bytes());
+        }
+    }
+}
+
+fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_always_on_top(true);
-        let _ = w.set_focus();
-        let _ = app.emit("navigate", serde_json::json!({ "view": "panel" }));
-    } else {
-        eprintln!("[FuGuang/浮光] show_panel: 未找到 main 窗口");
+        return Some(w);
+    }
+    app.webview_windows()
+        .into_iter()
+        .find(|(label, _)| label.as_str() != "screenshot")
+        .map(|(_, w)| w)
+}
+
+/// Show main window, focus, and navigate frontend to panel view.
+pub fn show_panel(app: &AppHandle) {
+    debug_log("show_panel() entered");
+    let app_clone = app.clone();
+    // Tray / menu callbacks may not run on the UI thread on Windows.
+    if let Err(e) = app.run_on_main_thread(move || {
+        show_panel_impl(&app_clone);
+    }) {
+        debug_log(&format!(
+            "run_on_main_thread failed ({e}), calling impl directly"
+        ));
+        show_panel_impl(app);
+    }
+}
+
+fn show_panel_impl(app: &AppHandle) {
+    let labels: Vec<String> = app.webview_windows().keys().cloned().collect();
+    debug_log(&format!("webview labels: {labels:?}"));
+
+    let Some(w) = main_window(app) else {
+        debug_log("show_panel_impl: no main window found");
+        return;
+    };
+
+    debug_log(&format!("showing window label={}", w.label()));
+
+    let _ = w.unminimize();
+    if let Err(e) = w.show() {
+        debug_log(&format!("window.show error: {e}"));
+    }
+    let _ = w.set_always_on_top(true);
+
+    #[cfg(windows)]
+    force_foreground_windows(&w);
+
+    if let Err(e) = w.set_focus() {
+        debug_log(&format!("window.set_focus error: {e}"));
+    }
+
+    if let Err(e) = app.emit("navigate", serde_json::json!({ "view": "panel" })) {
+        debug_log(&format!("emit navigate error: {e}"));
+    }
+    debug_log("show_panel_impl done");
+}
+
+#[cfg(windows)]
+fn force_foreground_windows(w: &WebviewWindow) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
+        SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
+    };
+
+    let Ok(hwnd_raw) = w.hwnd() else {
+        debug_log("force_foreground: hwnd() failed");
+        return;
+    };
+    let hwnd = hwnd_raw.0 as HWND;
+
+    unsafe {
+        let fg = GetForegroundWindow();
+        let mut fg_pid: u32 = 0;
+        let fg_tid = GetWindowThreadProcessId(fg, &mut fg_pid);
+        let cur_tid = GetCurrentThreadId();
+        let attached = fg_tid != 0 && fg_tid != cur_tid;
+        if attached {
+            AttachThreadInput(fg_tid, cur_tid, 1);
+        }
+
+        ShowWindow(hwnd, SW_RESTORE);
+        ShowWindow(hwnd, SW_SHOW);
+        SetWindowPos(hwnd, HWND_TOPMOST, 100, 100, 900, 600, SWP_SHOWWINDOW);
+        BringWindowToTop(hwnd);
+        let ok = SetForegroundWindow(hwnd);
+        debug_log(&format!(
+            "force_foreground hwnd={hwnd:?} SetForegroundWindow={ok}"
+        ));
+
+        if attached {
+            AttachThreadInput(fg_tid, cur_tid, 0);
+        }
     }
 }
 
 /// Hide main launcher panel.
 pub fn hide_panel(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
+    if let Some(w) = main_window(app) {
         let _ = w.set_always_on_top(false);
         let _ = w.hide();
     }
@@ -46,10 +145,12 @@ pub fn hide_panel(app: &AppHandle) {
 
 /// Show+focus main window without forcing panel view (for action UIs).
 fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
+    if let Some(w) = main_window(app) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_always_on_top(true);
+        #[cfg(windows)]
+        force_foreground_windows(&w);
         let _ = w.set_focus();
     }
 }
@@ -65,12 +166,7 @@ impl HotkeyManager {
     }
 
     /// Register summon + direct binding shortcuts from config.
-    ///
-    /// Skips a direct combo that parses equal to summon (avoid double-bind).
-    /// On any registration failure, unregisters everything already registered
-    /// in this attempt and returns a Chinese error.
     pub fn register_all(app: &AppHandle, config: &AppConfig) -> Result<(), String> {
-        // Start clean so we never leave a half-registered set from a prior attempt.
         Self::unregister_all(app);
 
         let (summon_mods, summon_code) = parse_hotkey(&config.hotkeys.summon)
@@ -91,13 +187,12 @@ impl HotkeyManager {
                 }
             };
 
-            // Skip if identical to summon.
             if mods == summon_mods && code == summon_code {
                 continue;
             }
 
             let sc = to_shortcut(mods, code);
-            if let Err(_) = app.global_shortcut().register(sc) {
+            if app.global_shortcut().register(sc).is_err() {
                 Self::unregister_all(app);
                 return Err(register_error(&combo));
             }
@@ -106,12 +201,7 @@ impl HotkeyManager {
         Ok(())
     }
 
-    /// Register hotkeys for `new_config`. On failure, attempt to re-register
-    /// `old_config` so callers that already saved the new config to memory/disk
-    /// do not leave the OS with zero shortcuts.
-    ///
-    /// Memory is expected to already hold `new_config`; only OS registrations
-    /// fall back to `old_config`. User should fix conflicts and re-register.
+    /// Register hotkeys for `new_config`. On failure, attempt to re-register `old_config`.
     pub fn register_all_or_restore(
         app: &AppHandle,
         new_config: &AppConfig,
@@ -141,26 +231,22 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut) {
         None => return,
     };
 
-    // Summon first.
     if let Ok((m, c)) = parse_hotkey(&config.hotkeys.summon) {
-        if shortcut.matches(m, c) {
+        if shortcut.matches(&m, c) {
             show_panel(app);
             return;
         }
     }
 
-    // Direct bindings.
     for binding in &config.bindings {
         let combo = combo_string(&config.hotkeys.direct_modifier, &binding.key);
         let Ok((m, c)) = parse_hotkey(&combo) else {
             continue;
         };
-        if !shortcut.matches(m, c) {
+        if !shortcut.matches(&m, c) {
             continue;
         }
 
-        // Action bindings need UI — show window first (no panel navigate).
-        // Screenshot opens its own fullscreen overlay; do not flash main.
         if binding.binding_type == BindingType::Action
             && !matches!(binding.action, Some(ActionId::Screenshot))
         {
@@ -173,5 +259,3 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut) {
         return;
     }
 }
-
-
