@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { FirstRunBanner } from "./pages/FirstRunPage";
 import { PanelPage } from "./pages/PanelPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import "./App.css";
 
 type View = "panel" | "settings" | "clipboard" | "screenshot" | "draft" | string;
@@ -103,13 +104,7 @@ function App() {
       ) : null}
 
       {view === "settings" ? (
-        <section className="view-settings">
-          <h2>设置</h2>
-          <p>热键与其它选项将在后续版本完善。默认唤起：Ctrl+Space。</p>
-          <button type="button" onClick={() => setView("panel")}>
-            返回面板
-          </button>
-        </section>
+        <SettingsPage onBack={() => setView("panel")} />
       ) : view === "clipboard" || view === "screenshot" || view === "draft" ? (
         <section className="view-placeholder">
           <h2>

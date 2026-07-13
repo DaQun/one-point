@@ -3,6 +3,7 @@ use tauri::{AppHandle, State};
 use crate::core::config_io;
 use crate::core::model::AppConfig;
 use crate::shell::hotkeys::HotkeyManager;
+use crate::shell::startup;
 use crate::AppState;
 
 #[tauri::command]
@@ -43,5 +44,46 @@ pub fn import_config(
         *guard = cfg.clone();
     }
     HotkeyManager::register_all(&app, &cfg)?;
+    // Keep OS Run key in sync with imported preference (best-effort).
+    if let Err(e) = startup::set_launch_on_startup(cfg.settings.launch_on_startup) {
+        eprintln!("import_config: set_launch_on_startup failed: {e}");
+    }
     Ok(cfg)
+}
+
+/// Read whether HKCU Run value `FuGuang` is present.
+#[tauri::command]
+pub fn get_launch_on_startup() -> Result<bool, String> {
+    startup::is_launch_on_startup()
+}
+
+/// Write/delete HKCU Run `FuGuang` and persist `settings.launch_on_startup`.
+#[tauri::command]
+pub fn set_launch_on_startup(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    startup::set_launch_on_startup(enabled)?;
+    let mut guard = state.config.lock().map_err(|e| e.to_string())?;
+    guard.settings.launch_on_startup = enabled;
+    let cfg = guard.clone();
+    drop(guard);
+    config_io::save_config(&cfg)
+}
+
+/// Write arbitrary text (used by settings export after dialog path pick).
+#[tauri::command]
+pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
+    if let Some(parent) = std::path::Path::new(&path).parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
+        }
+    }
+    std::fs::write(&path, contents).map_err(|e| format!("写入失败: {e}"))
+}
+
+/// Read file as UTF-8 text (used by settings import after dialog path pick).
+#[tauri::command]
+pub fn read_text_file(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("读取失败: {e}"))
 }

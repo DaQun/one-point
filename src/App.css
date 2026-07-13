@@ -600,6 +600,171 @@ body,
   font-size: 0.95rem;
 }
 
+.settings-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-height: 0;
+  text-align: left;
+  padding: 0.25rem 0 0.5rem;
+  overflow-y: auto;
+}
+
+.settings-page__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.settings-page__header h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  text-align: left;
+}
+
+.settings-back {
+  flex-shrink: 0;
+  padding: 0.35em 0.85em;
+  font-size: 0.88em;
+}
+
+.settings-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.settings-section {
+  margin: 0;
+  padding: 0.75rem 0.9rem 0.9rem;
+  border: 1px solid var(--cell-border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.settings-section legend {
+  padding: 0 0.35rem;
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--fg);
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.settings-field > label {
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+}
+
+.settings-field input[type="text"],
+.settings-field input[type="number"],
+.settings-field select {
+  width: 100%;
+  max-width: 100%;
+  padding: 0.5em 0.75em;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.settings-field select {
+  border-radius: 8px;
+  border: 1px solid var(--cell-border);
+  font-family: inherit;
+  font-size: 1em;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  outline: none;
+}
+
+.settings-field select:focus {
+  border-color: var(--accent);
+}
+
+.settings-row {
+  display: flex;
+  gap: 0.4rem;
+  align-items: stretch;
+}
+
+.settings-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-row button {
+  flex-shrink: 0;
+  padding: 0.45em 0.75em;
+  font-size: 0.9em;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.settings-actions .primary,
+.settings-page button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+:root[data-theme="dark"] .settings-actions .primary,
+:root[data-theme="dark"] .settings-page button.primary {
+  color: #0f0f0f;
+}
+
+.settings-check {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  cursor: pointer;
+  font-size: 0.95rem;
+}
+
+.settings-check input {
+  width: 1.05rem;
+  height: 1.05rem;
+  accent-color: var(--accent);
+  box-shadow: none;
+}
+
+.settings-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--fg-muted);
+  line-height: 1.4;
+}
+
+.settings-hint--warn {
+  padding: 0.45rem 0.55rem;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--fg);
+}
+
+.settings-status {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--fg-muted);
+}
+
+.settings-status--error {
+  color: var(--danger);
+}
+
 /* —— shared controls —— */
 input,
 button {
