@@ -16,13 +16,15 @@ pub fn set_binding(
     binding: Binding,
 ) -> Result<(), String> {
     validate_binding(&binding)?;
+    let old_config = state.config.lock().map_err(lock_err)?.clone();
     let cfg = {
         let mut guard = state.config.lock().map_err(lock_err)?;
         guard.upsert_binding(binding);
         config_io::save_config(&guard)?;
         guard.clone()
     };
-    HotkeyManager::register_all(&app, &cfg)
+    // Config already saved; on register fail restore previous OS shortcuts.
+    HotkeyManager::register_all_or_restore(&app, &cfg, &old_config)
 }
 
 #[tauri::command]
@@ -31,13 +33,14 @@ pub fn remove_binding(
     state: State<'_, AppState>,
     key: String,
 ) -> Result<(), String> {
+    let old_config = state.config.lock().map_err(lock_err)?.clone();
     let cfg = {
         let mut guard = state.config.lock().map_err(lock_err)?;
         guard.remove_binding(&key);
         config_io::save_config(&guard)?;
         guard.clone()
     };
-    HotkeyManager::register_all(&app, &cfg)
+    HotkeyManager::register_all_or_restore(&app, &cfg, &old_config)
 }
 
 #[tauri::command]
@@ -47,11 +50,12 @@ pub fn swap_bindings(
     key_a: String,
     key_b: String,
 ) -> Result<(), String> {
+    let old_config = state.config.lock().map_err(lock_err)?.clone();
     let cfg = {
         let mut guard = state.config.lock().map_err(lock_err)?;
         guard.swap_bindings(&key_a, &key_b);
         config_io::save_config(&guard)?;
         guard.clone()
     };
-    HotkeyManager::register_all(&app, &cfg)
+    HotkeyManager::register_all_or_restore(&app, &cfg, &old_config)
 }

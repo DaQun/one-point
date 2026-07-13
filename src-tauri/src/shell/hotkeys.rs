@@ -95,6 +95,30 @@ impl HotkeyManager {
 
         Ok(())
     }
+
+    /// Register hotkeys for `new_config`. On failure, attempt to re-register
+    /// `old_config` so callers that already saved the new config to memory/disk
+    /// do not leave the OS with zero shortcuts.
+    ///
+    /// Memory is expected to already hold `new_config`; only OS registrations
+    /// fall back to `old_config`. User should fix conflicts and re-register.
+    pub fn register_all_or_restore(
+        app: &AppHandle,
+        new_config: &AppConfig,
+        old_config: &AppConfig,
+    ) -> Result<(), String> {
+        if let Err(e) = Self::register_all(app, new_config) {
+            return match Self::register_all(app, old_config) {
+                Ok(()) => Err(format!(
+                    "{e}；已临时恢复原热键注册（配置已保存）。请解决冲突后重新注册热键。"
+                )),
+                Err(restore_err) => Err(format!(
+                    "{e}；且恢复原热键注册失败：{restore_err}。配置已保存，请解决冲突后重新注册热键。"
+                )),
+            };
+        }
+        Ok(())
+    }
 }
 
 /// Plugin press handler: summon → panel; direct key → execute binding.
