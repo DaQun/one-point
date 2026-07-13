@@ -6,7 +6,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 export type ClipKind = "text" | "image" | "file";
@@ -19,7 +19,7 @@ export interface ClipItem {
   file_paths?: string[] | null;
   created_at: number;
   favorite: boolean;
-  content_hash: string;
+  content_hash?: string;
 }
 
 export interface PasteResult {
@@ -47,26 +47,39 @@ function errMsg(e: unknown): string {
   return String(e);
 }
 
-function formatTime(epochSecs: number): string {
-  if (!epochSecs) return "";
-  const d = new Date(epochSecs * 1000);
+/** Accept seconds or milliseconds epoch. */
+function formatTime(epoch: number): string {
+  if (!epoch || !Number.isFinite(epoch)) return "";
+  const ms = epoch > 1e12 ? epoch : epoch * 1000;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "";
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function basen(path: string): string {
+  const norm = path.replace(/\\/g, "/");
+  const i = norm.lastIndexOf("/");
+  return i >= 0 ? norm.slice(i + 1) : path;
+}
+
 function previewText(item: ClipItem): string {
   if (item.kind === "image") {
-    return item.image_path ? "图片" : "图片（无路径）";
+    if (item.image_path) return basen(item.image_path);
+    return "图片";
   }
   if (item.kind === "file") {
     const paths = item.file_paths ?? [];
-    if (paths.length === 0) return item.text?.trim() || "文件";
-    if (paths.length === 1) return paths[0];
-    return `${paths[0]} 等 ${paths.length} 个文件`;
+    if (paths.length === 0) {
+      const t = item.text?.trim();
+      return t ? basen(t) : "文件";
+    }
+    if (paths.length === 1) return basen(paths[0]);
+    return `${basen(paths[0])} 等 ${paths.length} 个`;
   }
   const t = item.text?.replace(/\s+/g, " ").trim() ?? "";
   if (!t) return "（空文本）";
-  return t.length > 160 ? `${t.slice(0, 160)}…` : t;
+  return t.length > 120 ? `${t.slice(0, 120)}…` : t;
 }
 
 function kindLabel(kind: ClipKind): string {
@@ -78,8 +91,19 @@ function kindLabel(kind: ClipKind): string {
     case "file":
       return "文件";
     default:
-      return kind;
+      return String(kind || "未知");
   }
+}
+
+function thumbSrc(item: ClipItem): string | null {
+  if (item.kind === "image" && item.image_path) {
+    try {
+      return convertFileSrc(item.image_path);
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 export function ClipboardPanel({ onBack }: ClipboardPanelProps) {
@@ -93,10 +117,17 @@ export function ClipboardPanel({ onBack }: ClipboardPanelProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const filterRef = useRef(filter);
   const queryRef = useRef(query);
   filterRef.current = filter;
   queryRef.current = query;
+
+  const flashStatus = useCallback((msg: string) => {
+    setStatus(msg);
+    if (statusTimer.current) clearTimeout(statusTimer.current);
+    statusTimer.current = setTimeout(() => setStatus(null), 2200);
+  }, []);
 
   const refresh = useCallback(async (f?: ClipFilter, q?: string) => {
     const filterArg = f ?? filterRef.current;
@@ -106,7 +137,7 @@ export function ClipboardPanel({ onBack }: ClipboardPanelProps) {
         filter: filterArg,
         query: queryArg,
       });
-      setItems(list);
+      setItems(Array.isArray(list) ? list : []);
       setError(null);
     } catch (e) {
       setError(errMsg(e));
@@ -120,13 +151,16 @@ export function ClipboardPanel({ onBack }: ClipboardPanelProps) {
       const p = await invoke<boolean>("is_clip_paused");
       setPaused(p);
     } catch {
-      // optional command — ignore
+      // ignore
     }
   }, []);
 
   useEffect(() => {
     void refresh();
     void loadPaused();
+    return () => {
+      if (statusTimer.current) clearTimeout(statusTimer.current);
+    };
   }, [refresh, loadPaused]);
 
   useEffect(() => {
@@ -165,19 +199,17 @@ export function ClipboardPanel({ onBack }: ClipboardPanelProps) {
   const onPaste = useCallback(
     async (id: string) => {
       setBusyId(id);
-      setStatus(null);
       setError(null);
       try {
         const result = await invoke<PasteResult>("paste_clip", { id });
-        setStatus(result.message);
-        // paste_clip hides panel on success path; keep a short status if we stay open.
+        flashStatus(result.message || "已处理");
       } catch (e) {
         setError(errMsg(e));
       } finally {
         setBusyId(null);
       }
     },
-    [],
+    [flashStatus],
   );
 
   const onFavorite = useCallback(
@@ -210,47 +242,44 @@ export function ClipboardPanel({ onBack }: ClipboardPanelProps) {
     try {
       await invoke("clear_clips", { keepFavorites: true });
       await refresh();
-      setStatus("已清空（保留收藏）");
+      flashStatus("已清空（保留收藏）");
     } catch (err) {
       setError(errMsg(err));
     }
-  }, [refresh]);
+  }, [refresh, flashStatus]);
 
   const onTogglePause = useCallback(async () => {
     const next = !paused;
     try {
       await invoke("set_clip_paused", { paused: next });
       setPaused(next);
-      setStatus(next ? "已暂停记录" : "已恢复记录");
+      flashStatus(next ? "已暂停记录" : "已恢复记录");
     } catch (err) {
       setError(errMsg(err));
     }
-  }, [paused]);
+  }, [paused, flashStatus]);
 
   const emptyHint = useMemo(() => {
     if (loading) return "加载中…";
     if (query.trim()) return "无匹配项";
     if (filter !== "all") return "该分类暂无记录";
-    return "暂无剪贴历史 — 复制内容后会出现在这里";
+    return "暂无剪贴历史 — 复制文本或图片后会出现在这里";
   }, [loading, query, filter]);
 
   const onSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      if (query) {
-        setQuery("");
-      } else {
-        onBack();
-      }
+      if (query) setQuery("");
+      else onBack();
     }
   };
 
   return (
     <section className="clipboard-panel">
       <header className="clipboard-panel__header">
-        <h2>剪贴历史</h2>
-        <button type="button" className="settings-back" onClick={onBack}>
+        <h2 className="clipboard-panel__title">剪贴历史</h2>
+        <button type="button" className="clipboard-back" onClick={onBack}>
           返回
         </button>
       </header>
@@ -304,61 +333,91 @@ export function ClipboardPanel({ onBack }: ClipboardPanelProps) {
         </p>
       ) : null}
       {status ? (
-        <p className="clipboard-status">
+        <p className="clipboard-status clipboard-status--ok" role="status">
           {status}
-          <button type="button" className="linkish" onClick={() => setStatus(null)}>
-            关闭
-          </button>
         </p>
       ) : null}
 
       {items.length === 0 ? (
-        <p className="clipboard-empty">{emptyHint}</p>
+        <div className="clipboard-empty">
+          <p className="clipboard-empty__title">{emptyHint}</p>
+          {!loading && filter === "all" && !query.trim() ? (
+            <p className="clipboard-empty__hint">支持文本、图片与文件路径</p>
+          ) : null}
+        </div>
       ) : (
         <ul className="clipboard-list">
-          {items.map((item) => (
-            <li key={item.id} className="clipboard-item-wrap">
-              <button
-                type="button"
-                className="clipboard-item"
-                disabled={busyId === item.id}
-                onClick={() => void onPaste(item.id)}
-                title="点击贴回（失败则仅复制）"
-              >
-                <span className="clipboard-item__meta">
-                  <span className={`clipboard-item__kind clipboard-item__kind--${item.kind}`}>
-                    {kindLabel(item.kind)}
+          {items.map((item) => {
+            const thumb = thumbSrc(item);
+            return (
+              <li key={item.id} className="clipboard-item-wrap">
+                <button
+                  type="button"
+                  className="clipboard-item"
+                  disabled={busyId === item.id}
+                  onClick={() => void onPaste(item.id)}
+                  title="点击贴回前台应用（失败则仅复制）"
+                >
+                  {thumb ? (
+                    <img
+                      className="clipboard-item__thumb"
+                      src={thumb}
+                      alt=""
+                      loading="lazy"
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).style.display = "none";
+                      }}
+                    />
+                  ) : (
+                    <span
+                      className={`clipboard-item__icon clipboard-item__icon--${item.kind}`}
+                      aria-hidden
+                    >
+                      {item.kind === "image" ? "🖼" : item.kind === "file" ? "📄" : "Aa"}
+                    </span>
+                  )}
+                  <span className="clipboard-item__body">
+                    <span className="clipboard-item__meta">
+                      <span className={`clipboard-item__kind clipboard-item__kind--${item.kind}`}>
+                        {kindLabel(item.kind)}
+                      </span>
+                      <span className="clipboard-item__time">{formatTime(item.created_at)}</span>
+                      {busyId === item.id ? (
+                        <span className="clipboard-item__busy">处理中…</span>
+                      ) : null}
+                    </span>
+                    <span className="clipboard-item__preview">{previewText(item)}</span>
                   </span>
-                  <span className="clipboard-item__time">{formatTime(item.created_at)}</span>
-                </span>
-                <span className="clipboard-item__preview">{previewText(item)}</span>
-              </button>
-              <div className="clipboard-item__btns">
-                <button
-                  type="button"
-                  className={`clipboard-fav${item.favorite ? " is-on" : ""}`}
-                  title={item.favorite ? "取消收藏" : "收藏"}
-                  aria-label={item.favorite ? "取消收藏" : "收藏"}
-                  onClick={(e) => void onFavorite(e, item.id)}
-                >
-                  {item.favorite ? "★" : "☆"}
                 </button>
-                <button
-                  type="button"
-                  className="clipboard-del"
-                  title="删除"
-                  aria-label="删除"
-                  onClick={(e) => void onDelete(e, item.id)}
-                >
-                  ×
-                </button>
-              </div>
-            </li>
-          ))}
+                <div className="clipboard-item__btns">
+                  <button
+                    type="button"
+                    className={`clipboard-fav${item.favorite ? " is-on" : ""}`}
+                    title={item.favorite ? "取消收藏" : "收藏"}
+                    aria-label={item.favorite ? "取消收藏" : "收藏"}
+                    onClick={(e) => void onFavorite(e, item.id)}
+                  >
+                    {item.favorite ? "★" : "☆"}
+                  </button>
+                  <button
+                    type="button"
+                    className="clipboard-del"
+                    title="删除"
+                    aria-label="删除"
+                    onClick={(e) => void onDelete(e, item.id)}
+                  >
+                    ×
+                  </button>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
 
-      <p className="clipboard-hint">点击条目贴回 · 星标收藏 · Esc 返回</p>
+      <p className="clipboard-hint">
+        共 {items.length} 条 · 点击条目贴回 · 星标收藏 · Esc 返回
+      </p>
     </section>
   );
 }
