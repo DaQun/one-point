@@ -16,12 +16,6 @@ pub struct AppState {
     pub config: Mutex<AppConfig>,
 }
 
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("你好, {}! 浮光已就绪。", name)
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let config = config_io::load_config().unwrap_or_else(|e| {
@@ -33,6 +27,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(single_instance::plugin())
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -75,7 +70,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            greet,
             commands::config_cmd::get_config,
             commands::config_cmd::save_config,
             commands::config_cmd::export_config,

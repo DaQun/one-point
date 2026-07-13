@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { FirstRunBanner } from "./pages/FirstRunPage";
+import { PanelPage } from "./pages/PanelPage";
 import "./App.css";
 
-type View = "panel" | "settings" | string;
+type View = "panel" | "settings" | "clipboard" | "screenshot" | "draft" | string;
 
 interface NavigatePayload {
   view?: string;
@@ -29,6 +30,14 @@ function App() {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  useEffect(() => {
+    // Prefer explicit theme attribute for Tab toggle; seed from system if unset.
+    if (!document.documentElement.getAttribute("data-theme")) {
+      const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+      document.documentElement.setAttribute("data-theme", prefersDark ? "dark" : "light");
+    }
   }, []);
 
   useEffect(() => {
@@ -59,16 +68,37 @@ function App() {
     setView("settings");
   }, []);
 
+  const isPanel = view === "panel";
+
   return (
     <main className="container app-shell">
+      <div className="titlebar" data-tauri-drag-region>
+        <span className="titlebar__title" data-tauri-drag-region>
+          浮光
+        </span>
+        <div className="titlebar__actions">
+          <button
+            type="button"
+            className="titlebar__btn"
+            title="设置"
+            onClick={() => setView("settings")}
+          >
+            设置
+          </button>
+          <button
+            type="button"
+            className="titlebar__btn"
+            title="隐藏"
+            onClick={() => void invoke("hide_panel").catch(console.error)}
+          >
+            ×
+          </button>
+        </div>
+      </div>
+
       {showFirstRun ? (
         <FirstRunBanner onDismiss={dismissFirstRun} onOpenSettings={openSettings} />
       ) : null}
-
-      <header className="app-header">
-        <h1>浮光</h1>
-        <p className="app-subtitle">Windows 启动器</p>
-      </header>
 
       {view === "settings" ? (
         <section className="view-settings">
@@ -78,11 +108,18 @@ function App() {
             返回面板
           </button>
         </section>
-      ) : (
-        <section className="view-panel">
-          <p>面板（键位网格见后续任务）</p>
-          <p className="hint">托盘菜单 · 全局热键 Ctrl+Space 唤起</p>
+      ) : view === "clipboard" || view === "screenshot" || view === "draft" ? (
+        <section className="view-placeholder">
+          <h2>
+            {view === "clipboard" ? "剪贴历史" : view === "screenshot" ? "截图" : "草稿"}
+          </h2>
+          <p>此功能将在后续任务接入。</p>
+          <button type="button" onClick={() => setView("panel")}>
+            返回面板
+          </button>
         </section>
+      ) : (
+        <PanelPage active={isPanel} />
       )}
     </main>
   );
