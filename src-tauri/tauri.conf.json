@@ -36,12 +36,6 @@
         "focus": false
       }
     ],
-    "trayIcon": {
-      "id": "main",
-      "iconPath": "icons/icon.png",
-      "iconAsTemplate": false,
-      "tooltip": "浮光"
-    },
     "security": {
       "csp": null,
       "assetProtocol": {

@@ -62,15 +62,15 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
 
-            if let Err(e) = tray::setup_tray(&handle) {
-                // Visible failure: without tray the user may have no UI entry point.
-                eprintln!(
-                    "[FuGuang/浮光] tray setup failed — 系统托盘初始化失败: {e}"
-                );
-                // Prefer showing main window so the app is not stuck without tray.
-                if let Some(w) = handle.get_webview_window("main") {
-                    let _ = w.show();
-                    let _ = w.set_focus();
+            match tray::setup_tray(&handle) {
+                Ok(()) => {
+                    eprintln!("[FuGuang/浮光] 托盘图标已就绪（任务栏右下角 / ^ 隐藏图标区）");
+                }
+                Err(e) => {
+                    // Visible failure: without tray the user may have no UI entry point.
+                    eprintln!(
+                        "[FuGuang/浮光] tray setup failed — 系统托盘初始化失败: {e}"
+                    );
                 }
             }
 
@@ -87,6 +87,10 @@ pub fn run() {
                 // or use tray「重新注册热键」.
                 eprintln!("[FuGuang/浮光] 启动时热键注册失败: {e}");
             }
+
+            // Always show the panel once on startup so the user is not lost
+            // when tray icons are hidden by Windows or hotkeys fail.
+            hotkeys::show_panel(&handle);
 
             // Warm Start Menu app index in the background (memory + disk cache).
             std::thread::spawn(|| {
