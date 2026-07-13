@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -29,6 +29,9 @@ function App() {
 function MainApp() {
   const [view, setView] = useState<View>("panel");
   const [showFirstRun, setShowFirstRun] = useState(false);
+  // When true (e.g. BindWizard open), skip hide_panel on focus loss so native
+  // file dialogs do not dismiss the launcher mid-bind. Settings uses view !== "panel".
+  const suppressBlurHideRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -72,6 +75,7 @@ function MainApp() {
 
   // Launcher polish: hide main panel when it loses focus (panel view only).
   // Longer-lived views (settings / clipboard / draft) stay open on blur.
+  // BindWizard (native open dialog) sets suppressBlurHide so the panel stays.
   useEffect(() => {
     if (view !== "panel") return;
     let cancelled = false;
@@ -79,6 +83,7 @@ function MainApp() {
     const win = getCurrentWindow();
     win.onFocusChanged(({ payload: focused }) => {
       if (cancelled || focused) return;
+      if (suppressBlurHideRef.current) return;
       void invoke("hide_panel").catch((err) => console.error("hide_panel on blur", err));
     }).then((fn) => {
       if (cancelled) {
@@ -104,6 +109,10 @@ function MainApp() {
 
   const openSettings = useCallback(() => {
     setView("settings");
+  }, []);
+
+  const onSuppressBlurHideChange = useCallback((suppress: boolean) => {
+    suppressBlurHideRef.current = suppress;
   }, []);
 
   const isPanel = view === "panel";
@@ -163,7 +172,10 @@ function MainApp() {
       ) : view === "draft" ? (
         <DraftPanel onBack={() => setView("panel")} />
       ) : (
-        <PanelPage active={isPanel} />
+        <PanelPage
+          active={isPanel}
+          onSuppressBlurHideChange={onSuppressBlurHideChange}
+        />
       )}
     </main>
   );

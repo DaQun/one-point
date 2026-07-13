@@ -12,6 +12,11 @@ export type PanelMode = "grid" | "search";
 export interface PanelPageProps {
   /** When false, ignore global key handlers (e.g. settings view). */
   active?: boolean;
+  /**
+   * Notify App to skip blur → hide_panel while BindWizard is open
+   * (native file/folder dialog steals focus otherwise).
+   */
+  onSuppressBlurHideChange?: (suppress: boolean) => void;
 }
 
 const KEY_SET = new Set(KEY_LAYOUT.map((k) => k.toUpperCase()));
@@ -31,7 +36,10 @@ function toggleTheme(): void {
   root.setAttribute("data-theme", next);
 }
 
-export function PanelPage({ active = true }: PanelPageProps) {
+export function PanelPage({
+  active = true,
+  onSuppressBlurHideChange,
+}: PanelPageProps) {
   const [config, setConfig] = useState<AppConfig>(defaultAppConfigV1);
   const [mode, setMode] = useState<PanelMode>("grid");
   const [wizardKey, setWizardKey] = useState<string | null>(null);
@@ -55,6 +63,15 @@ export function PanelPage({ active = true }: PanelPageProps) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Suppress panel blur-hide while BindWizard is open (native open() dialog).
+  useEffect(() => {
+    const suppress = wizardKey != null;
+    onSuppressBlurHideChange?.(suppress);
+    return () => {
+      onSuppressBlurHideChange?.(false);
+    };
+  }, [wizardKey, onSuppressBlurHideChange]);
 
   const openWizard = useCallback((keyId: string, existing?: Binding) => {
     setWizardKey(keyId);
