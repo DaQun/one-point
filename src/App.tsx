@@ -74,17 +74,32 @@ function MainApp() {
   }, []);
 
   // Launcher polish: hide main panel when it loses focus (panel view only).
-  // Longer-lived views (settings / clipboard / draft) stay open on blur.
-  // BindWizard (native open dialog) sets suppressBlurHide so the panel stays.
+  // Debounce blur-hide so startup show / brief focus glitches do not instantly hide.
+  // BindWizard sets suppressBlurHide so native file dialogs keep the panel.
   useEffect(() => {
     if (view !== "panel") return;
     let cancelled = false;
+    let hideTimer: number | undefined;
     let unlisten: (() => void) | undefined;
     const win = getCurrentWindow();
+    // Grace period after mount: do not auto-hide for the first 2s.
+    const armedAt = Date.now() + 2000;
     win.onFocusChanged(({ payload: focused }) => {
-      if (cancelled || focused) return;
+      if (cancelled) return;
+      if (focused) {
+        if (hideTimer !== undefined) {
+          window.clearTimeout(hideTimer);
+          hideTimer = undefined;
+        }
+        return;
+      }
       if (suppressBlurHideRef.current) return;
-      void invoke("hide_panel").catch((err) => console.error("hide_panel on blur", err));
+      if (Date.now() < armedAt) return;
+      if (hideTimer !== undefined) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        if (cancelled || suppressBlurHideRef.current) return;
+        void invoke("hide_panel").catch((err) => console.error("hide_panel on blur", err));
+      }, 400);
     }).then((fn) => {
       if (cancelled) {
         fn();
@@ -94,6 +109,7 @@ function MainApp() {
     });
     return () => {
       cancelled = true;
+      if (hideTimer !== undefined) window.clearTimeout(hideTimer);
       unlisten?.();
     };
   }, [view]);

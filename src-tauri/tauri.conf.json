@@ -16,12 +16,12 @@
         "title": "浮光",
         "width": 720,
         "height": 480,
-        "resizable": false,
-        "decorations": false,
-        "visible": false,
+        "resizable": true,
+        "decorations": true,
+        "visible": true,
         "center": true,
         "alwaysOnTop": true,
-        "skipTaskbar": true
+        "skipTaskbar": false
       },
       {
         "label": "screenshot",
