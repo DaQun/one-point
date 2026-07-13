@@ -28,6 +28,10 @@ export function DraftPanel({ onBack }: DraftPanelProps) {
   const resultsRef = useRef(results);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const evalTimers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
+  /** Bumped on structural cell changes so in-flight evals are ignored. */
+  const evalGen = useRef(0);
+  /** Only force caret-to-end after Enter creates a new cell. */
+  const placeCaretAtEndRef = useRef(false);
   const textareaRefs = useRef<Map<number, HTMLTextAreaElement>>(new Map());
 
   cellsRef.current = cells;
@@ -46,19 +50,29 @@ export function DraftPanel({ onBack }: DraftPanelProps) {
     (next: string[]) => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
       saveTimer.current = setTimeout(() => {
+        saveTimer.current = null;
         void persist(next);
       }, 250);
     },
     [persist],
   );
 
+  const cancelAllEvals = useCallback(() => {
+    evalTimers.current.forEach((t) => clearTimeout(t));
+    evalTimers.current.clear();
+    evalGen.current += 1;
+  }, []);
+
   const scheduleEval = useCallback((index: number, text: string) => {
     const existing = evalTimers.current.get(index);
     if (existing) clearTimeout(existing);
+    const genAtSchedule = evalGen.current;
     const t = setTimeout(() => {
+      evalTimers.current.delete(index);
       void (async () => {
         try {
           const r = await invoke<string | null>("eval_simple_expr", { input: text });
+          if (genAtSchedule !== evalGen.current) return;
           setResults((prev) => {
             const copy = [...prev];
             while (copy.length <= index) copy.push(null);
@@ -67,6 +81,7 @@ export function DraftPanel({ onBack }: DraftPanelProps) {
             return copy;
           });
         } catch {
+          if (genAtSchedule !== evalGen.current) return;
           setResults((prev) => {
             const copy = [...prev];
             while (copy.length <= index) copy.push(null);
@@ -101,16 +116,30 @@ export function DraftPanel({ onBack }: DraftPanelProps) {
     })();
     return () => {
       cancelled = true;
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-      evalTimers.current.forEach((t) => clearTimeout(t));
     };
   }, [scheduleEval]);
 
+  // Flush pending save and cancel evals on unmount (latest cellsRef).
+  useEffect(() => {
+    return () => {
+      if (saveTimer.current) {
+        clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+      evalTimers.current.forEach((t) => clearTimeout(t));
+      evalTimers.current.clear();
+      void invoke("save_draft", { cells: cellsRef.current }).catch(() => {
+        /* unmount: ignore */
+      });
+    };
+  }, []);
+
   useEffect(() => {
     const el = textareaRefs.current.get(focusIndex);
-    if (el) {
-      el.focus();
-      // Place caret at end after Enter-created cell.
+    if (!el) return;
+    el.focus();
+    if (placeCaretAtEndRef.current) {
+      placeCaretAtEndRef.current = false;
       const len = el.value.length;
       el.setSelectionRange(len, len);
     }
@@ -133,12 +162,33 @@ export function DraftPanel({ onBack }: DraftPanelProps) {
   const onEnterCopyAndNew = useCallback(
     async (index: number) => {
       const text = cellsRef.current[index] ?? "";
-      const result = resultsRef.current[index];
+
+      // Flush pending debounce for this cell: sync eval before copy.
+      const pending = evalTimers.current.get(index);
+      if (pending) {
+        clearTimeout(pending);
+        evalTimers.current.delete(index);
+      }
+
+      let result: string | null = null;
+      try {
+        result = await invoke<string | null>("eval_simple_expr", { input: text });
+        setResults((prev) => {
+          const copy = [...prev];
+          while (copy.length <= index) copy.push(null);
+          copy[index] = result;
+          resultsRef.current = copy;
+          return copy;
+        });
+      } catch {
+        result = resultsRef.current[index] ?? null;
+      }
+
       const toCopy = result ?? text;
       try {
         if (toCopy.length > 0) {
           await invoke("copy_draft_text", { text: toCopy });
-          setStatus(result ? `已复制结果：${result}` : "已复制当前格");
+          setStatus(result != null ? `已复制结果：${result}` : "已复制当前格");
         } else {
           setStatus("空格，未复制");
         }
@@ -146,6 +196,9 @@ export function DraftPanel({ onBack }: DraftPanelProps) {
       } catch (e) {
         setError(errMsg(e));
       }
+
+      // Structural insert: drop all pending/in-flight evals (indices shift).
+      cancelAllEvals();
 
       setCells((prev) => {
         const next = [...prev];
@@ -160,9 +213,10 @@ export function DraftPanel({ onBack }: DraftPanelProps) {
         resultsRef.current = next;
         return next;
       });
+      placeCaretAtEndRef.current = true;
       setFocusIndex(index + 1);
     },
-    [scheduleSave],
+    [scheduleSave, cancelAllEvals],
   );
 
   const onKeyDown = useCallback(
@@ -178,6 +232,8 @@ export function DraftPanel({ onBack }: DraftPanelProps) {
 
   const removeCell = useCallback(
     (index: number) => {
+      // Structural remove: drop all pending/in-flight evals (indices shift).
+      cancelAllEvals();
       setCells((prev) => {
         if (prev.length <= 1) {
           const next = [""];
@@ -202,7 +258,7 @@ export function DraftPanel({ onBack }: DraftPanelProps) {
       });
       setFocusIndex((fi) => Math.max(0, Math.min(fi, Math.max(0, cellsRef.current.length - 1))));
     },
-    [scheduleSave],
+    [scheduleSave, cancelAllEvals],
   );
 
   return (
@@ -266,7 +322,7 @@ export function DraftPanel({ onBack }: DraftPanelProps) {
                   ×
                 </button>
               </div>
-              {results[index] ? (
+              {results[index] != null ? (
                 <div className="draft-cell__result" title="算式结果（Enter 时复制此值）">
                   = {results[index]}
                 </div>
