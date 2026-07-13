@@ -45,7 +45,11 @@ pub fn set_hotkeys(
             let mut guard = state.config.lock().map_err(|err| err.to_string())?;
             *guard = old_config.clone();
         }
-        let _ = HotkeyManager::register_all(&app, &old_config);
+        if let Err(restore_err) = HotkeyManager::register_all(&app, &old_config) {
+            return Err(format!(
+                "{e}；且恢复原热键注册失败：{restore_err}"
+            ));
+        }
         return Err(e);
     }
 
