@@ -45,7 +45,8 @@ pub fn capture_region_to_temp_png(
     Ok(path.to_string_lossy().into_owned())
 }
 
-fn temp_png_path() -> Result<PathBuf, String> {
+/// Temp PNG path under `%TEMP%/FuGuang-screenshots/shot-{ms}.png`.
+pub fn temp_png_path() -> Result<PathBuf, String> {
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -53,6 +54,20 @@ fn temp_png_path() -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join("FuGuang-screenshots");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建临时目录失败: {e}"))?;
     Ok(dir.join(format!("shot-{ts}.png")))
+}
+
+/// Write PNG bytes to a new temp file; returns absolute path.
+pub fn write_temp_png(bytes: &[u8]) -> Result<String, String> {
+    if bytes.is_empty() {
+        return Err("PNG 数据为空".into());
+    }
+    // Basic PNG signature check (optional but catches toBlob mistakes).
+    if bytes.len() < 8 || &bytes[0..8] != b"\x89PNG\r\n\x1a\n" {
+        return Err("无效的 PNG 数据".into());
+    }
+    let path = temp_png_path()?;
+    std::fs::write(&path, bytes).map_err(|e| format!("写入临时 PNG 失败: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 #[derive(Clone, Copy, Debug)]

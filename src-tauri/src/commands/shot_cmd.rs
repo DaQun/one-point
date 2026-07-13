@@ -101,6 +101,12 @@ pub fn copy_image_file_to_clipboard(path: String) -> Result<(), String> {
     shot::copy_image_file_to_clipboard(&path)
 }
 
+/// Write PNG bytes from the annotate canvas to a temp file; returns absolute path.
+#[tauri::command]
+pub fn write_temp_png(bytes: Vec<u8>) -> Result<String, String> {
+    shot::write_temp_png(&bytes)
+}
+
 /// Close overlay after successful copy/save (same as cancel for window state).
 #[tauri::command]
 pub fn finish_screenshot(app: AppHandle) -> Result<(), String> {

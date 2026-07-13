@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { AnnotateCanvas } from "./AnnotateCanvas";
 
-type Phase = "select" | "preview";
+type Phase = "select" | "preview" | "annotate";
 
 interface Rect {
   x: number;
@@ -106,14 +107,23 @@ export function ScreenshotOverlay() {
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        void closeOverlay();
+      if (ev.key !== "Escape") return;
+      // Let AnnotateCanvas own Esc while typing text (stops at input handler).
+      if (phase === "annotate" && (ev.target as HTMLElement | null)?.closest?.(".annotate__text-input")) {
+        return;
       }
+      ev.preventDefault();
+      if (phase === "annotate") {
+        setPhase("preview");
+        setStatus(null);
+        setBusy(false);
+        return;
+      }
+      void closeOverlay();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [closeOverlay]);
+  }, [closeOverlay, phase]);
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (phase !== "select" || busy) return;
@@ -204,9 +214,16 @@ export function ScreenshotOverlay() {
     }
   };
 
-  const onAnnotate = async () => {
-    // Task 12 will implement real annotate; V1 stub keeps preview and hints.
-    setStatus("标注功能即将接入（Task 12）");
+  const onAnnotate = () => {
+    if (!tempPath) return;
+    setStatus(null);
+    setPhase("annotate");
+  };
+
+  const onAnnotateBack = () => {
+    setStatus(null);
+    setBusy(false);
+    setPhase("preview");
   };
 
   const onClose = () => {
@@ -221,7 +238,9 @@ export function ScreenshotOverlay() {
   return (
     <div
       ref={overlayRef}
-      className={`shot-overlay${phase === "preview" ? " shot-overlay--preview" : ""}`}
+      className={`shot-overlay${
+        phase === "preview" || phase === "annotate" ? " shot-overlay--preview" : ""
+      }${phase === "annotate" ? " shot-overlay--annotate" : ""}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -259,7 +278,7 @@ export function ScreenshotOverlay() {
             <button type="button" disabled={busy || !tempPath} onClick={() => void onSave()}>
               保存
             </button>
-            <button type="button" disabled={busy} onClick={() => void onAnnotate()}>
+            <button type="button" disabled={busy || !tempPath} onClick={onAnnotate}>
               标注
             </button>
             <button type="button" className="shot-toolbar__close" onClick={onClose}>
@@ -269,6 +288,15 @@ export function ScreenshotOverlay() {
           {status ? <p className="shot-status">{status}</p> : null}
         </div>
       )}
+
+      {phase === "annotate" && tempPath ? (
+        <AnnotateCanvas
+          imagePath={tempPath}
+          onBack={onAnnotateBack}
+          onClose={onClose}
+          onStatus={setStatus}
+        />
+      ) : null}
 
       {phase === "select" && status ? <p className="shot-status shot-status--float">{status}</p> : null}
       {busy && phase === "select" ? <p className="shot-status shot-status--float">正在截取…</p> : null}

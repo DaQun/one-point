@@ -135,6 +135,7 @@ pub fn run() {
             commands::shot_cmd::capture_region,
             commands::shot_cmd::save_screenshot,
             commands::shot_cmd::copy_image_file_to_clipboard,
+            commands::shot_cmd::write_temp_png,
             commands::shot_cmd::finish_screenshot,
         ])
         .run(tauri::generate_context!())
