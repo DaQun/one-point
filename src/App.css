@@ -30,6 +30,79 @@
   text-align: center;
 }
 
+.app-shell {
+  position: relative;
+  min-height: 100vh;
+  box-sizing: border-box;
+  padding: 1rem;
+  padding-top: 1.5rem;
+}
+
+.app-header h1 {
+  margin-bottom: 0.25rem;
+}
+
+.app-subtitle {
+  opacity: 0.7;
+  margin-top: 0;
+}
+
+.view-panel .hint,
+.view-settings p {
+  opacity: 0.85;
+  font-size: 0.95rem;
+}
+
+.first-run-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 10px;
+  border: 1px solid rgba(57, 108, 216, 0.45);
+  background: rgba(57, 108, 216, 0.12);
+  text-align: left;
+}
+
+.first-run-banner__text {
+  margin: 0;
+  flex: 1 1 220px;
+  line-height: 1.4;
+  font-size: 0.95rem;
+}
+
+.first-run-banner__actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.first-run-banner__btn {
+  padding: 0.4em 0.9em;
+  font-size: 0.9em;
+}
+
+.first-run-banner__btn.primary {
+  border-color: #396cd8;
+  background: #396cd8;
+  color: #fff;
+}
+
+@media (prefers-color-scheme: dark) {
+  .first-run-banner {
+    border-color: rgba(36, 200, 219, 0.4);
+    background: rgba(36, 200, 219, 0.1);
+  }
+  .first-run-banner__btn.primary {
+    border-color: #24c8db;
+    background: #24c8db;
+    color: #0f0f0f;
+  }
+}
+
 .logo {
   height: 6em;
   padding: 1.5em;

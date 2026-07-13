@@ -24,6 +24,12 @@
         "skipTaskbar": true
       }
     ],
+    "trayIcon": {
+      "id": "main",
+      "iconPath": "icons/icon.png",
+      "iconAsTemplate": false,
+      "tooltip": "浮光"
+    },
     "security": {
       "csp": null
     }

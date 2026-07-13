@@ -10,6 +10,7 @@ use tauri_plugin_global_shortcut::ShortcutState;
 use crate::core::config_io;
 use crate::core::model::AppConfig;
 use crate::shell::hotkeys::{self, HotkeyManager};
+use crate::shell::{single_instance, tray};
 
 pub struct AppState {
     pub config: Mutex<AppConfig>,
@@ -28,7 +29,9 @@ pub fn run() {
         AppConfig::default_v1()
     });
 
+    // Single-instance must be the first plugin so it can short-circuit second launches.
     tauri::Builder::default()
+        .plugin(single_instance::plugin())
         .plugin(tauri_plugin_shell::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -44,6 +47,11 @@ pub fn run() {
         })
         .setup(|app| {
             let handle = app.handle().clone();
+
+            if let Err(e) = tray::setup_tray(&handle) {
+                eprintln!("tray setup failed: {e}");
+            }
+
             let cfg = {
                 let state = handle.state::<AppState>();
                 state
@@ -73,6 +81,8 @@ pub fn run() {
             commands::hotkey_cmd::set_hotkeys,
             commands::hotkey_cmd::hide_panel,
             commands::hotkey_cmd::show_panel,
+            commands::state_cmd::get_first_run_seen,
+            commands::state_cmd::set_first_run_seen,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
