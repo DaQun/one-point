@@ -32,7 +32,8 @@ fn launch_app(path: &str) -> Result<(), String> {
     }
 }
 
-fn run_binding(app: &AppHandle, binding: &Binding) -> Result<(), String> {
+/// Run a binding (app / folder / url / action). Used by commands and hotkeys.
+pub fn run_binding(app: &AppHandle, binding: &Binding) -> Result<(), String> {
     match binding.binding_type {
         BindingType::App => {
             let path = binding

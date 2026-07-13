@@ -1,10 +1,15 @@
 pub mod commands;
 pub mod core;
+pub mod shell;
 
 use std::sync::Mutex;
 
+use tauri::Manager;
+use tauri_plugin_global_shortcut::ShortcutState;
+
 use crate::core::config_io;
 use crate::core::model::AppConfig;
+use crate::shell::hotkeys::{self, HotkeyManager};
 
 pub struct AppState {
     pub config: Mutex<AppConfig>,
@@ -25,8 +30,33 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        hotkeys::on_shortcut(app, shortcut);
+                    }
+                })
+                .build(),
+        )
         .manage(AppState {
             config: Mutex::new(config),
+        })
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let cfg = {
+                let state = handle.state::<AppState>();
+                state
+                    .config
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_else(|_| AppConfig::default_v1())
+            };
+            if let Err(e) = HotkeyManager::register_all(&handle, &cfg) {
+                // Log only — app still starts; user can change hotkeys in settings.
+                eprintln!("hotkey registration on startup failed: {e}");
+            }
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             greet,
@@ -39,6 +69,10 @@ pub fn run() {
             commands::bind_cmd::swap_bindings,
             commands::launch_cmd::execute_binding,
             commands::launch_cmd::execute_action,
+            commands::hotkey_cmd::reregister_hotkeys,
+            commands::hotkey_cmd::set_hotkeys,
+            commands::hotkey_cmd::hide_panel,
+            commands::hotkey_cmd::show_panel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
