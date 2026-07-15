@@ -237,14 +237,21 @@ pub fn start_screenshot_inner(app: &AppHandle) -> Result<(), String> {
         match freeze_into_session(&frame_cache, monitor_bounds) {
             Ok(v) => v,
             Err(e) => {
-                // Do not show overlay on capture failure.
+                // Session already cleared; restore UI so user is not stuck on empty desktop.
+                abort_screenshot_restore_main(app);
                 return Err(e);
             }
         };
 
-    prepare_screenshot_monitor(app, monitor_index)?;
+    if let Err(e) = prepare_screenshot_monitor(app, monitor_index) {
+        abort_screenshot_restore_main(app);
+        return Err(e);
+    }
     let _ = shot.set_always_on_top(true);
-    shot.show().map_err(|e| format!("显示截图窗口失败: {e}"))?;
+    if let Err(e) = shot.show() {
+        abort_screenshot_restore_main(app);
+        return Err(format!("显示截图窗口失败: {e}"));
+    }
     let _ = shot.set_focus();
 
     emit_screenshot_reset(
@@ -287,14 +294,21 @@ pub fn switch_screenshot_monitor(
         match freeze_into_session(&frame_cache, monitor_bounds) {
             Ok(v) => v,
             Err(e) => {
-                // Keep overlay hidden; session already cleared.
+                // Session already cleared; cancel teardown + re-show main (no hidden UI).
+                abort_screenshot_restore_main(&app);
                 return Err(e);
             }
         };
 
-    prepare_screenshot_monitor(&app, monitor_index)?;
+    if let Err(e) = prepare_screenshot_monitor(&app, monitor_index) {
+        abort_screenshot_restore_main(&app);
+        return Err(e);
+    }
     let _ = shot.set_always_on_top(true);
-    shot.show().map_err(|e| format!("显示截图窗口失败: {e}"))?;
+    if let Err(e) = shot.show() {
+        abort_screenshot_restore_main(&app);
+        return Err(format!("显示截图窗口失败: {e}"));
+    }
     let _ = shot.set_focus();
     emit_screenshot_reset(
         &shot,
@@ -346,6 +360,16 @@ pub fn cancel_screenshot_inner(app: &AppHandle) -> Result<(), String> {
         set_exclude_from_capture(&main, false);
     }
     Ok(())
+}
+
+/// After hide for capture, if freeze/prepare/show fails: clear session, hide shot,
+/// clear WDA, and best-effort re-show `main` so the user is not left on an empty desktop.
+/// Does **not** show the screenshot overlay (no broken empty freeze).
+fn abort_screenshot_restore_main(app: &AppHandle) {
+    let _ = cancel_screenshot_inner(app);
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+    }
 }
 
 /// Pull a number from a JSON object under any of the given keys.
