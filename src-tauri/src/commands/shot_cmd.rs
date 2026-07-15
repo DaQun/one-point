@@ -3,6 +3,11 @@
 //! Coordinate contract with frontend:
 //! - Selection is **normalized 0..1** relative to the freeze image / overlay.
 //! - Crop maps norms × full-res freeze pixels (never CSS px / devicePixelRatio).
+//!
+//! Hard capture order (must not reorder):
+//! hide → clear WDA → DwmFlush + sleep → GDI freeze → quality check →
+//! session store → position/show overlay → emit `screenshot-reset`.
+//! Capture failure after retry: clear session, do **not** show overlay, return `Err`.
 
 use std::time::Duration;
 
@@ -21,18 +26,6 @@ struct ScreenshotReset {
     pixel_width: u32,
     pixel_height: u32,
     monitor_count: u32,
-    /// Top-level windows on this monitor, **normalized 0..1** rects.
-    snap_windows: Vec<NormRectDto>,
-}
-
-/// Normalized rect (0..1) relative to the active monitor / freeze image.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NormRectDto {
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -180,178 +173,46 @@ fn monitor_count(app: &AppHandle) -> u32 {
         .max(1)
 }
 
-fn freeze_or_retry(frame_cache: &ShotFrameCache, bounds: CaptureBounds) -> (String, u32, u32) {
+/// Hide app windows, clear WDA, flush compositor, sleep one frame.
+fn hide_and_prepare_for_capture(app: &AppHandle, shot: &WebviewWindow) {
+    let _ = shot.hide();
+    set_exclude_from_capture(shot, false);
+    if let Some(main) = app.get_webview_window("main") {
+        set_exclude_from_capture(&main, false);
+        let _ = main.hide();
+    }
+    dwm_flush();
+    std::thread::sleep(Duration::from_millis(24));
+}
+
+/// Capture monitor bounds into session. On failure: clear session and return Chinese Err.
+/// Capture layer already retries ROP once; no empty-path soft success.
+fn freeze_into_session(
+    frame_cache: &ShotFrameCache,
+    bounds: CaptureBounds,
+) -> Result<(String, u32, u32), String> {
     match capture::capture_monitor_bounds_frame(bounds) {
         Ok(frame) => {
             let path = frame.path.clone();
             let pw = frame.pixel_width;
             let ph = frame.pixel_height;
+            if path.trim().is_empty() {
+                frame_cache.clear();
+                return Err("冻结截图失败：未生成预览路径".into());
+            }
             frame_cache.replace(frame);
-            (path, pw, ph)
+            Ok((path, pw, ph))
         }
         Err(e) => {
             eprintln!("[FuGuang/浮光] 冻结截图失败: {e}");
-            dwm_flush();
-            match capture::capture_monitor_bounds_frame(bounds) {
-                Ok(frame) => {
-                    let path = frame.path.clone();
-                    let pw = frame.pixel_width;
-                    let ph = frame.pixel_height;
-                    frame_cache.replace(frame);
-                    (path, pw, ph)
-                }
-                Err(retry_error) => {
-                    eprintln!("[FuGuang/浮光] 冻结截图重试失败，将使用实时捕获: {retry_error}");
-                    (
-                        String::new(),
-                        bounds.width.max(1),
-                        bounds.height.max(1),
-                    )
-                }
-            }
+            frame_cache.clear();
+            Err(e)
         }
     }
 }
 
 fn emit_screenshot_reset(shot: &WebviewWindow, reset: ScreenshotReset) {
     let _ = shot.emit("screenshot-reset", reset);
-}
-
-fn collect_snap_windows(app: &AppHandle, bounds: CaptureBounds) -> Vec<NormRectDto> {
-    #[cfg(windows)]
-    {
-        collect_snap_windows_win(app, bounds)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (app, bounds);
-        Vec::new()
-    }
-}
-
-#[cfg(windows)]
-fn phys_to_norm(bounds: CaptureBounds, x: i32, y: i32, w: u32, h: u32) -> NormRectDto {
-    let bw = bounds.width.max(1) as f64;
-    let bh = bounds.height.max(1) as f64;
-    NormRectDto {
-        x: (x as f64 / bw).clamp(0.0, 1.0),
-        y: (y as f64 / bh).clamp(0.0, 1.0),
-        w: (w as f64 / bw).clamp(0.0, 1.0),
-        h: (h as f64 / bh).clamp(0.0, 1.0),
-    }
-}
-
-#[cfg(windows)]
-fn collect_snap_windows_win(app: &AppHandle, bounds: CaptureBounds) -> Vec<NormRectDto> {
-    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, IsIconic,
-        IsWindowVisible, GWL_EXSTYLE, GWL_STYLE, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TRANSPARENT, WS_VISIBLE,
-    };
-
-    struct EnumState {
-        bounds: CaptureBounds,
-        skip: Vec<isize>,
-        out: Vec<NormRectDto>,
-    }
-
-    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let state = &mut *(lparam as *mut EnumState);
-        if state.out.len() >= 64 {
-            return 0;
-        }
-        if hwnd.is_null() {
-            return 1;
-        }
-        if state.skip.contains(&(hwnd as isize)) {
-            return 1;
-        }
-        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
-            return 1;
-        }
-        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-        if style & WS_CHILD != 0 || style & WS_VISIBLE == 0 {
-            return 1;
-        }
-        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-        if ex & WS_EX_TRANSPARENT != 0 {
-            return 1;
-        }
-        if ex & WS_EX_NOACTIVATE != 0 && ex & WS_EX_TOOLWINDOW != 0 {
-            return 1;
-        }
-        if ex & WS_EX_TOOLWINDOW != 0 && GetWindowTextLengthW(hwnd) == 0 {
-            return 1;
-        }
-
-        let mut class_buf = [0u16; 64];
-        let class_len = GetClassNameW(hwnd, class_buf.as_mut_ptr(), class_buf.len() as i32);
-        if class_len > 0 {
-            let class = String::from_utf16_lossy(&class_buf[..class_len as usize]);
-            if matches!(
-                class.as_str(),
-                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-            ) {
-                return 1;
-            }
-        }
-
-        let mut rect = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
-        if GetWindowRect(hwnd, &mut rect) == 0 {
-            return 1;
-        }
-        let left = rect.left.max(state.bounds.left);
-        let top = rect.top.max(state.bounds.top);
-        let right = rect
-            .right
-            .min(state.bounds.left.saturating_add(state.bounds.width as i32));
-        let bottom = rect
-            .bottom
-            .min(state.bounds.top.saturating_add(state.bounds.height as i32));
-        if right - left < 8 || bottom - top < 8 {
-            return 1;
-        }
-        let rw = (right - left) as u32;
-        let rh = (bottom - top) as u32;
-        if rw >= state.bounds.width.saturating_sub(2) && rh >= state.bounds.height.saturating_sub(2)
-        {
-            return 1;
-        }
-
-        state.out.push(phys_to_norm(
-            state.bounds,
-            left - state.bounds.left,
-            top - state.bounds.top,
-            rw,
-            rh,
-        ));
-        1
-    }
-
-    let skip: Vec<isize> = ["main", "screenshot"]
-        .iter()
-        .filter_map(|label| {
-            app.get_webview_window(label)
-                .and_then(|w| w.hwnd().ok())
-                .map(|h| h.0 as isize)
-        })
-        .collect();
-
-    let mut state = EnumState {
-        bounds,
-        skip,
-        out: Vec::with_capacity(32),
-    };
-    unsafe {
-        EnumWindows(Some(enum_proc), &mut state as *mut EnumState as LPARAM);
-    }
-    state.out
 }
 
 /// Freeze monitor → show overlay → emit freeze → keep launcher hidden.
@@ -369,25 +230,20 @@ pub fn start_screenshot_inner(app: &AppHandle) -> Result<(), String> {
     let shot = app
         .get_webview_window("screenshot")
         .ok_or_else(|| "截图窗口未创建".to_string())?;
-    let main = app.get_webview_window("main");
 
-    // Hard-hide our windows before GDI freeze.
-    let _ = shot.hide();
-    if let Some(ref m) = main {
-        set_exclude_from_capture(m, false);
-        let _ = m.hide();
-    }
-    set_exclude_from_capture(&shot, false);
-    dwm_flush();
-    std::thread::sleep(Duration::from_millis(16));
+    hide_and_prepare_for_capture(app, &shot);
 
-    let (freeze_path, pixel_width, pixel_height) = freeze_or_retry(&frame_cache, monitor_bounds);
-    let snap_windows = collect_snap_windows(app, monitor_bounds);
+    let (freeze_path, pixel_width, pixel_height) =
+        match freeze_into_session(&frame_cache, monitor_bounds) {
+            Ok(v) => v,
+            Err(e) => {
+                // Do not show overlay on capture failure.
+                return Err(e);
+            }
+        };
 
     prepare_screenshot_monitor(app, monitor_index)?;
     let _ = shot.set_always_on_top(true);
-
-    set_exclude_from_capture(&shot, true);
     shot.show().map_err(|e| format!("显示截图窗口失败: {e}"))?;
     let _ = shot.set_focus();
 
@@ -399,13 +255,8 @@ pub fn start_screenshot_inner(app: &AppHandle) -> Result<(), String> {
             pixel_width,
             pixel_height,
             monitor_count: monitor_count(app),
-            snap_windows,
         },
     );
-
-    if let Some(ref m) = main {
-        set_exclude_from_capture(m, false);
-    }
 
     eprintln!("[FuGuang/浮光] start_screenshot done in {:?}", t0.elapsed());
     Ok(())
@@ -423,17 +274,26 @@ pub fn switch_screenshot_monitor(
         .get_webview_window("screenshot")
         .ok_or_else(|| "截图窗口未创建".to_string())?;
 
+    // hide shot → clear affinity → flush/sleep → capture → replace → show → emit
     let _ = shot.hide();
     set_exclude_from_capture(&shot, false);
+    if let Some(main) = app.get_webview_window("main") {
+        set_exclude_from_capture(&main, false);
+    }
     dwm_flush();
-    std::thread::sleep(Duration::from_millis(16));
+    std::thread::sleep(Duration::from_millis(24));
 
-    let (freeze_path, pixel_width, pixel_height) = freeze_or_retry(&frame_cache, monitor_bounds);
-    let snap_windows = collect_snap_windows(&app, monitor_bounds);
+    let (freeze_path, pixel_width, pixel_height) =
+        match freeze_into_session(&frame_cache, monitor_bounds) {
+            Ok(v) => v,
+            Err(e) => {
+                // Keep overlay hidden; session already cleared.
+                return Err(e);
+            }
+        };
 
     prepare_screenshot_monitor(&app, monitor_index)?;
     let _ = shot.set_always_on_top(true);
-    set_exclude_from_capture(&shot, true);
     shot.show().map_err(|e| format!("显示截图窗口失败: {e}"))?;
     let _ = shot.set_focus();
     emit_screenshot_reset(
@@ -444,7 +304,6 @@ pub fn switch_screenshot_monitor(
             pixel_width,
             pixel_height,
             monitor_count: monitor_count(&app),
-            snap_windows,
         },
     );
     Ok(())
@@ -512,40 +371,21 @@ fn json_f64(obj: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> 
     None
 }
 
-fn json_string(obj: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Option<String> {
-    for key in keys {
-        if let Some(v) = obj.get(*key) {
-            if let Some(s) = v.as_str() {
-                let t = s.trim();
-                if !t.is_empty() {
-                    return Some(t.to_string());
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Parse selection from a flexible JSON object.
-/// Prefers normalized `nx/ny/nw/nh`; also accepts `x/y/w/h`, `normX…`, `regionX…`.
-fn parse_region_payload(payload: &serde_json::Value) -> Result<(String, f64, f64, f64, f64), String> {
+/// Parse selection from a flexible JSON object (normalized only; no freezePath).
+fn parse_norm_payload(payload: &serde_json::Value) -> Result<(f64, f64, f64, f64), String> {
     let obj = payload
         .as_object()
         .ok_or_else(|| format!("截图参数无效（需要对象）: {payload}"))?;
 
-    let freeze_path = json_string(obj, &["freezePath", "freeze_path", "path"]).unwrap_or_default();
-
-    let x = json_f64(obj, &["nx", "normX", "norm_x", "regionX", "region_x", "x"]);
-    let y = json_f64(obj, &["ny", "normY", "norm_y", "regionY", "region_y", "y"]);
-    let w = json_f64(obj, &["nw", "normW", "norm_w", "regionW", "region_w", "w", "width"]);
-    let h = json_f64(obj, &["nh", "normH", "norm_h", "regionH", "region_h", "h", "height"]);
+    let x = json_f64(obj, &["nx", "normX", "norm_x", "x"]);
+    let y = json_f64(obj, &["ny", "normY", "norm_y", "y"]);
+    let w = json_f64(obj, &["nw", "normW", "norm_w", "w", "width"]);
+    let h = json_f64(obj, &["nh", "normH", "norm_h", "h", "height"]);
 
     let (x, y, w, h) = match (x, y, w, h) {
         (Some(x), Some(y), Some(w), Some(h)) => (x, y, w, h),
         _ => {
-            return Err(format!(
-                "截图参数无效（缺坐标）payload={payload}"
-            ));
+            return Err(format!("截图参数无效（缺坐标）payload={payload}"));
         }
     };
 
@@ -556,32 +396,21 @@ fn parse_region_payload(payload: &serde_json::Value) -> Result<(String, f64, f64
         return Err(format!("选区太小 w={w} h={h}（payload={payload}）"));
     }
 
-    Ok((freeze_path, x, y, w, h))
+    Ok((x, y, w, h))
 }
 
-/// Crop freeze frame from session memory.
+/// Crop freeze frame from session memory (normalized 0..1 only).
 ///
-/// Frontend must call: `invoke("crop_screenshot_region", { payload: { nx, ny, nw, nh } })`.
-/// Values are normalized 0..1 only. Crop truth is the in-memory freeze (not the display file).
+/// Accepts either flat args via a JSON object payload `{ nx, ny, nw, nh }`
+/// (current FE) or the same keys under aliases. No freezePath required.
 #[tauri::command]
 pub fn crop_screenshot_region(
     frame_cache: State<'_, ShotFrameCache>,
     payload: serde_json::Value,
 ) -> Result<String, String> {
     eprintln!("[FuGuang/浮光] crop_screenshot_region raw={payload}");
-    let (_path_in, x, y, w, h) = parse_region_payload(&payload)?;
+    let (x, y, w, h) = parse_norm_payload(&payload)?;
     frame_cache.crop_normalized(x, y, w, h)
-}
-
-/// Live capture fallback removed (screenshot rewrite Task 2).
-/// Kept as a registered command stub so old frontends get a clear error.
-#[tauri::command]
-pub fn capture_region(
-    _app: AppHandle,
-    _frame_cache: State<'_, ShotFrameCache>,
-    _payload: serde_json::Value,
-) -> Result<String, String> {
-    Err("实时区域捕获已移除，请使用冻结截图流程".into())
 }
 
 #[tauri::command]

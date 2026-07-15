@@ -16,6 +16,7 @@ use crate::core::model::AppConfig;
 use crate::shell::hotkeys::{self, HotkeyManager};
 use crate::shell::{single_instance, tray};
 use crate::shell::tray::TrayState;
+use crate::shot::ShotFrameCache;
 
 pub struct AppState {
     pub config: Mutex<AppConfig>,
@@ -48,6 +49,7 @@ pub fn run() {
         .manage(TrayState {
             icon: Mutex::new(None),
         })
+        .manage(ShotFrameCache::new())
         .manage({
             let limit = config.settings.clipboard_limit.max(1) as usize;
             match ClipRuntime::open_default(limit) {
@@ -138,6 +140,7 @@ pub fn run() {
             commands::state_cmd::set_first_run_seen,
             commands::app_index_cmd::search_apps,
             commands::app_index_cmd::refresh_app_index,
+            commands::app_index_cmd::get_file_icon,
             commands::app_index_cmd::launch_app_path,
             commands::clip_cmd::list_clips,
             commands::clip_cmd::toggle_favorite,
@@ -148,8 +151,10 @@ pub fn run() {
             commands::clip_cmd::copy_clip_to_clipboard,
             commands::clip_cmd::paste_clip,
             commands::shot_cmd::start_screenshot,
+            commands::shot_cmd::switch_screenshot_monitor,
+            commands::shot_cmd::list_shot_monitors,
             commands::shot_cmd::cancel_screenshot,
-            commands::shot_cmd::capture_region,
+            commands::shot_cmd::crop_screenshot_region,
             commands::shot_cmd::save_screenshot,
             commands::shot_cmd::copy_image_file_to_clipboard,
             commands::shot_cmd::write_temp_png,
