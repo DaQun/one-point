@@ -372,68 +372,36 @@ fn abort_screenshot_restore_main(app: &AppHandle) {
     }
 }
 
-/// Pull a number from a JSON object under any of the given keys.
-fn json_f64(obj: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Option<f64> {
-    for key in keys {
-        if let Some(v) = obj.get(*key) {
-            if let Some(n) = v.as_f64() {
-                return Some(n);
-            }
-            if let Some(n) = v.as_i64() {
-                return Some(n as f64);
-            }
-            if let Some(n) = v.as_u64() {
-                return Some(n as f64);
-            }
-            if let Some(s) = v.as_str() {
-                if let Ok(n) = s.parse::<f64>() {
-                    return Some(n);
-                }
-            }
-        }
+/// Validate flat normalized crop args (Tauri IPC uses named args, not a nested payload blob).
+fn validate_norm_args(nx: f64, ny: f64, nw: f64, nh: f64) -> Result<(f64, f64, f64, f64), String> {
+    if !nx.is_finite() || !ny.is_finite() || !nw.is_finite() || !nh.is_finite() {
+        return Err(format!(
+            "截图参数无效（非数字）nx={nx} ny={ny} nw={nw} nh={nh}"
+        ));
     }
-    None
-}
-
-/// Parse selection from a flexible JSON object (normalized only; no freezePath).
-fn parse_norm_payload(payload: &serde_json::Value) -> Result<(f64, f64, f64, f64), String> {
-    let obj = payload
-        .as_object()
-        .ok_or_else(|| format!("截图参数无效（需要对象）: {payload}"))?;
-
-    let x = json_f64(obj, &["nx", "normX", "norm_x", "x"]);
-    let y = json_f64(obj, &["ny", "normY", "norm_y", "y"]);
-    let w = json_f64(obj, &["nw", "normW", "norm_w", "w", "width"]);
-    let h = json_f64(obj, &["nh", "normH", "norm_h", "h", "height"]);
-
-    let (x, y, w, h) = match (x, y, w, h) {
-        (Some(x), Some(y), Some(w), Some(h)) => (x, y, w, h),
-        _ => {
-            return Err(format!("截图参数无效（缺坐标）payload={payload}"));
-        }
-    };
-
-    if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() {
-        return Err(format!("截图参数无效（非数字）x={x} y={y} w={w} h={h}"));
+    if nw <= 0.0 || nh <= 0.0 {
+        return Err(format!("选区太小 nw={nw} nh={nh}"));
     }
-    if w <= 0.0 || h <= 0.0 {
-        return Err(format!("选区太小 w={w} h={h}（payload={payload}）"));
-    }
-
-    Ok((x, y, w, h))
+    Ok((nx, ny, nw, nh))
 }
 
 /// Crop freeze frame from session memory (normalized 0..1 only).
 ///
-/// Accepts either flat args via a JSON object payload `{ nx, ny, nw, nh }`
-/// (current FE) or the same keys under aliases. No freezePath required.
+/// Frontend must call:
+/// `invoke("crop_screenshot_region", { nx, ny, nw, nh })`
+/// Flat named args match Tauri 2 IPC (same pattern as `save_screenshot`).
 #[tauri::command]
 pub fn crop_screenshot_region(
     frame_cache: State<'_, ShotFrameCache>,
-    payload: serde_json::Value,
+    nx: f64,
+    ny: f64,
+    nw: f64,
+    nh: f64,
 ) -> Result<String, String> {
-    eprintln!("[FuGuang/浮光] crop_screenshot_region raw={payload}");
-    let (x, y, w, h) = parse_norm_payload(&payload)?;
+    eprintln!(
+        "[FuGuang/浮光] crop_screenshot_region nx={nx:.6} ny={ny:.6} nw={nw:.6} nh={nh:.6}"
+    );
+    let (x, y, w, h) = validate_norm_args(nx, ny, nw, nh)?;
     frame_cache.crop_normalized(x, y, w, h)
 }
 
