@@ -1,8 +1,7 @@
 //! In-memory freeze-frame for the active screenshot session.
 //!
-//! Crop uses full-resolution pixels. Task 3 will harden the session API; this
-//! implementation is the compile-time companion for the capture rewrite and the
-//! existing `shot_cmd` call sites.
+//! Crop ground truth is always the full-resolution memory image.
+//! Coordinates are normalized `[0,1]` only — no physical-pixel dual path.
 
 use std::sync::Mutex;
 
@@ -78,13 +77,12 @@ impl ShotFrameCache {
             .and_then(|g| g.as_ref().map(|f| (f.image.width(), f.image.height())))
     }
 
-    /// Crop from the in-memory freeze using normalized 0..1 coords.
+    /// Crop from the in-memory freeze using normalized 0..1 coords only.
     ///
-    /// `path` is accepted for call-site compatibility; crop truth is always the
-    /// memory frame, not the display file.
+    /// Crop truth is always the memory frame (`geometry::norm_to_pixel` +
+    /// `crop_rgba_image`); the display file path is never required or consulted.
     pub fn crop_normalized(
         &self,
-        _path: &str,
         nx: f64,
         ny: f64,
         nw: f64,
@@ -101,16 +99,6 @@ impl ShotFrameCache {
         let img_w = frame.image.width();
         let img_h = frame.image.height();
 
-        // Auto-detect physical pixels vs normalized fractions (legacy cmd path).
-        let (nx, ny, nw, nh) = if nx.abs() > 1.5 || ny.abs() > 1.5 || nw.abs() > 1.5 || nh.abs() > 1.5
-        {
-            let bw = img_w.max(1) as f64;
-            let bh = img_h.max(1) as f64;
-            (nx / bw, ny / bh, nw / bw, nh / bh)
-        } else {
-            (nx, ny, nw, nh)
-        };
-
         let rect = geometry::norm_to_pixel(nx, ny, nw, nh, img_w, img_h)?;
         let cropped = capture::crop_rgba_image(
             &frame.image,
@@ -126,5 +114,37 @@ impl ShotFrameCache {
 impl Default for ShotFrameCache {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shot::capture::{CaptureBounds, CapturedFrame};
+
+    #[test]
+    fn crop_normalized_writes_png() {
+        let cache = ShotFrameCache::new();
+        let bounds = CaptureBounds {
+            left: 0,
+            top: 0,
+            width: 10,
+            height: 10,
+        };
+        cache.begin(bounds);
+        let mut img = image::RgbaImage::new(10, 10);
+        for p in img.pixels_mut() {
+            *p = image::Rgba([10, 20, 30, 255]);
+        }
+        // write a real temp display path via capture::write_rgba_to_temp_png
+        let path = super::capture::write_rgba_to_temp_png(&img).unwrap();
+        cache.replace(CapturedFrame {
+            path,
+            image: img,
+            pixel_width: 10,
+            pixel_height: 10,
+        });
+        let out = cache.crop_normalized(0.0, 0.0, 0.5, 0.5).unwrap();
+        assert!(std::path::Path::new(&out).is_file());
     }
 }

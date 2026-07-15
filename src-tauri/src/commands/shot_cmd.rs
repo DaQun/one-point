@@ -559,27 +559,18 @@ fn parse_region_payload(payload: &serde_json::Value) -> Result<(String, f64, f64
     Ok((freeze_path, x, y, w, h))
 }
 
-/// Crop freeze frame.
+/// Crop freeze frame from session memory.
 ///
-/// Frontend must call: `invoke("crop_screenshot_region", { payload: { freezePath, nx, ny, nw, nh } })`.
-/// Values are normalized 0..1; if any component is clearly > 1 they are treated as
-/// physical pixels of the freeze image (auto fallback).
+/// Frontend must call: `invoke("crop_screenshot_region", { payload: { nx, ny, nw, nh } })`.
+/// Values are normalized 0..1 only. Crop truth is the in-memory freeze (not the display file).
 #[tauri::command]
 pub fn crop_screenshot_region(
     frame_cache: State<'_, ShotFrameCache>,
     payload: serde_json::Value,
 ) -> Result<String, String> {
     eprintln!("[FuGuang/浮光] crop_screenshot_region raw={payload}");
-    let (path_in, x, y, w, h) = parse_region_payload(&payload)?;
-    let path = if path_in.is_empty() {
-        frame_cache.freeze_path().unwrap_or_default()
-    } else {
-        path_in
-    };
-    if path.is_empty() && frame_cache.freeze_path().is_none() {
-        return Err("冻结路径为空".into());
-    }
-    frame_cache.crop_normalized(&path, x, y, w, h)
+    let (_path_in, x, y, w, h) = parse_region_payload(&payload)?;
+    frame_cache.crop_normalized(x, y, w, h)
 }
 
 /// Live capture fallback removed (screenshot rewrite Task 2).
