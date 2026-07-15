@@ -438,12 +438,13 @@ export function ScreenshotOverlay() {
         `选区太小或无效 (${nx.toFixed?.(4) ?? nx}, ${ny.toFixed?.(4) ?? ny}, ${nw.toFixed?.(4) ?? nw}, ${nh.toFixed?.(4) ?? nh})`,
       );
     }
-    // Flat named args for Tauri 2 IPC (matches save_screenshot pattern).
-    console.info("[FuGuang/浮光] crop args", { nx, ny, nw, nh }, {
+    // Nested object IPC (same pattern as set_binding({ binding }) — bare f64 keys fail InvalidArgs).
+    const rect = { nx, ny, nw, nh };
+    console.info("[FuGuang/浮光] crop rect", rect, {
       freezePath,
       pixels: pixelRef.current,
     });
-    return invoke<string>("crop_screenshot_region", { nx, ny, nw, nh });
+    return invoke<string>("crop_screenshot_region", { rect });
   }, [freezePath]);
 
   const onCopy = useCallback(async () => {

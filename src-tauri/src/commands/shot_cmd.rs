@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 use crate::shot::{self, capture, save, CaptureBounds, ShotFrameCache};
@@ -372,7 +372,18 @@ fn abort_screenshot_restore_main(app: &AppHandle) {
     }
 }
 
-/// Validate flat normalized crop args (Tauri IPC uses named args, not a nested payload blob).
+/// Normalized crop rect for IPC (nested object under `rect`, same pattern as `set_binding`).
+///
+/// Frontend: `invoke("crop_screenshot_region", { rect: { nx, ny, nw, nh } })`
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CropNormRect {
+    pub nx: f64,
+    pub ny: f64,
+    pub nw: f64,
+    pub nh: f64,
+}
+
 fn validate_norm_args(nx: f64, ny: f64, nw: f64, nh: f64) -> Result<(f64, f64, f64, f64), String> {
     if !nx.is_finite() || !ny.is_finite() || !nw.is_finite() || !nh.is_finite() {
         return Err(format!(
@@ -387,21 +398,19 @@ fn validate_norm_args(nx: f64, ny: f64, nw: f64, nh: f64) -> Result<(f64, f64, f
 
 /// Crop freeze frame from session memory (normalized 0..1 only).
 ///
-/// Frontend must call:
-/// `invoke("crop_screenshot_region", { nx, ny, nw, nh })`
-/// Flat named args match Tauri 2 IPC (same pattern as `save_screenshot`).
+/// Uses a single nested `rect` object (not bare `f64` fields). Flat `f64` args and
+/// bare `serde_json::Value` payload both hit Tauri 2 `InvalidArgs` in this app's IPC path;
+/// nested structs match working commands like `set_binding({ binding })`.
 #[tauri::command]
 pub fn crop_screenshot_region(
     frame_cache: State<'_, ShotFrameCache>,
-    nx: f64,
-    ny: f64,
-    nw: f64,
-    nh: f64,
+    rect: CropNormRect,
 ) -> Result<String, String> {
     eprintln!(
-        "[FuGuang/浮光] crop_screenshot_region nx={nx:.6} ny={ny:.6} nw={nw:.6} nh={nh:.6}"
+        "[FuGuang/浮光] crop_screenshot_region rect nx={:.6} ny={:.6} nw={:.6} nh={:.6}",
+        rect.nx, rect.ny, rect.nw, rect.nh
     );
-    let (x, y, w, h) = validate_norm_args(nx, ny, nw, nh)?;
+    let (x, y, w, h) = validate_norm_args(rect.nx, rect.ny, rect.nw, rect.nh)?;
     frame_cache.crop_normalized(x, y, w, h)
 }
 
