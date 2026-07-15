@@ -9,8 +9,10 @@ pub struct PixelRect {
 }
 
 /// Map normalized selection to inclusive-start exclusive-end style pixel rect.
-/// Rejects non-finite, non-positive size, empty image, or fully out-of-range after clamp
-/// that would yield zero area.
+/// Rejects non-finite, non-positive size, empty image, or origin/span that cannot
+/// form a non-empty crop inside the image (e.g. `nx == 1.0` → origin at `img_w`).
+/// Does not expand past the image edge; returns `Err("选区太小")` instead of panicking
+/// when a 1px force-clamp would require `min > max`.
 pub fn norm_to_pixel(
     nx: f64,
     ny: f64,
@@ -38,6 +40,12 @@ pub fn norm_to_pixel(
 
     let x0 = x0.clamp(0, img_w as i64);
     let y0 = y0.clamp(0, img_h as i64);
+
+    // Origin at/past the far edge: force-1px clamp would need min > max and panic.
+    if x0 >= img_w as i64 || y0 >= img_h as i64 {
+        return Err("选区太小".into());
+    }
+
     let x1 = x1.clamp(x0 + 1, img_w as i64);
     let y1 = y1.clamp(y0 + 1, img_h as i64);
 
@@ -103,5 +111,18 @@ mod tests {
     #[test]
     fn rejects_nan() {
         assert!(norm_to_pixel(f64::NAN, 0.0, 0.2, 0.2, 100, 100).is_err());
+    }
+
+    #[test]
+    fn rejects_origin_at_far_edge_nx() {
+        // nx == 1.0 → x0 == img_w; force-1px clamp would panic without guard
+        let err = norm_to_pixel(1.0, 0.0, 0.1, 0.2, 100, 100).unwrap_err();
+        assert_eq!(err, "选区太小");
+    }
+
+    #[test]
+    fn rejects_origin_at_far_edge_ny() {
+        let err = norm_to_pixel(0.0, 1.0, 0.2, 0.1, 100, 100).unwrap_err();
+        assert_eq!(err, "选区太小");
     }
 }
