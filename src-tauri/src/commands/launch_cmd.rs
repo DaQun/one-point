@@ -1,3 +1,5 @@
+use std::process::Command;
+
 use tauri::{AppHandle, Emitter, State};
 
 use crate::core::model::{ActionId, Binding, BindingType};
@@ -10,15 +12,53 @@ pub struct NavigatePayload {
     pub view: String,
 }
 
-fn action_view(action: &ActionId) -> &'static str {
+fn action_view(action: &ActionId) -> Option<&'static str> {
     match action {
-        ActionId::Clipboard => "clipboard",
-        ActionId::Screenshot => "screenshot",
-        ActionId::Draft => "draft",
+        ActionId::Clipboard => Some("clipboard"),
+        ActionId::Screenshot => Some("screenshot"),
+        ActionId::Draft => Some("draft"),
+        _ => None,
+    }
+}
+
+/// Resolve external open target for system / settings actions.
+fn action_open_target(action: &ActionId) -> Option<&'static str> {
+    match action {
+        ActionId::SettingsHome => Some("ms-settings:"),
+        ActionId::SettingsNetwork => Some("ms-settings:network"),
+        ActionId::SettingsWifi => Some("ms-settings:network-wifi"),
+        ActionId::SettingsEthernet => Some("ms-settings:network-ethernet"),
+        ActionId::SettingsBluetooth => Some("ms-settings:bluetooth"),
+        ActionId::SettingsDisplay => Some("ms-settings:display"),
+        ActionId::SettingsSound => Some("ms-settings:sound"),
+        ActionId::SettingsApps => Some("ms-settings:appsfeatures"),
+        ActionId::SettingsAbout => Some("ms-settings:about"),
+        ActionId::SettingsUpdate => Some("ms-settings:windowsupdate"),
+        ActionId::SettingsPower => Some("ms-settings:powersleep"),
+        ActionId::SettingsPersonalization => Some("ms-settings:personalization"),
+        ActionId::SettingsPrivacy => Some("ms-settings:privacy"),
+        ActionId::SettingsTime => Some("ms-settings:dateandtime"),
+        ActionId::SettingsStorage => Some("ms-settings:storagesense"),
+        ActionId::TaskManager => Some("taskmgr"),
+        ActionId::RecycleBin => Some("shell:RecycleBinFolder"),
+        ActionId::Calculator => Some("calc"),
+        ActionId::Notepad => Some("notepad"),
+        ActionId::ControlPanel => Some("control"),
+        ActionId::Explorer => Some("explorer"),
+        ActionId::Clipboard | ActionId::Screenshot | ActionId::Draft => None,
     }
 }
 
 fn open_target(target: &str) -> Result<(), String> {
+    // Prefer shell `start` for URI schemes (ms-settings:) and bare app names.
+    if target.contains(':') || !target.contains(['\\', '/']) {
+        let status = Command::new("cmd")
+            .args(["/C", "start", "", target])
+            .spawn()
+            .map_err(|e| format!("无法打开: {e}"))?;
+        let _ = status; // detached
+        return Ok(());
+    }
     open::that(target).map_err(|e| format!("无法打开: {e}"))
 }
 
@@ -27,7 +67,7 @@ fn launch_app(path: &str) -> Result<(), String> {
         return Err(format!("路径不存在: {path}"));
     }
     // Prefer process spawn for executables; fall back to shell open.
-    match std::process::Command::new(path).spawn() {
+    match Command::new(path).spawn() {
         Ok(_) => Ok(()),
         Err(_) => open_target(path),
     }
@@ -88,10 +128,17 @@ pub fn run_binding(app: &AppHandle, binding: &Binding) -> Result<(), String> {
 fn execute_action_inner(app: &AppHandle, action: &ActionId) -> Result<(), String> {
     // Screenshot uses a dedicated fullscreen overlay window (not main view).
     if matches!(action, ActionId::Screenshot) {
-        return crate::commands::shot_cmd::start_screenshot_inner(app);
+        return crate::commands::shot_cmd::start_screenshot_background(app);
     }
 
-    let view = action_view(action);
+    // External system / Settings shortcuts: open target and hide launcher.
+    if let Some(target) = action_open_target(action) {
+        open_target(target)?;
+        hotkeys::hide_panel(app);
+        return Ok(());
+    }
+
+    let view = action_view(action).ok_or_else(|| format!("未知内置操作: {action:?}"))?;
     app.emit(
         "navigate",
         NavigatePayload {

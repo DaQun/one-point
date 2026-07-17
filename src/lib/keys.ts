@@ -1,5 +1,24 @@
-/** Default key layout order — mirrors Rust `KEY_LAYOUT` (bindable keys only). */
+/**
+ * Default key layout — mirrors Rust `KEY_LAYOUT`.
+ * Includes every physical key shown on the main keyboard UI.
+ */
 export const KEY_LAYOUT: readonly string[] = [
+  // Function row
+  "Esc",
+  "F1",
+  "F2",
+  "F3",
+  "F4",
+  "F5",
+  "F6",
+  "F7",
+  "F8",
+  "F9",
+  "F10",
+  "F11",
+  "F12",
+  // Number row
+  "`",
   "1",
   "2",
   "3",
@@ -12,6 +31,7 @@ export const KEY_LAYOUT: readonly string[] = [
   "0",
   "-",
   "=",
+  // QWERTY
   "Q",
   "W",
   "E",
@@ -22,6 +42,7 @@ export const KEY_LAYOUT: readonly string[] = [
   "I",
   "O",
   "P",
+  // ASDF
   "A",
   "S",
   "D",
@@ -31,6 +52,7 @@ export const KEY_LAYOUT: readonly string[] = [
   "J",
   "K",
   "L",
+  // ZXCV
   "Z",
   "X",
   "C",
@@ -38,16 +60,18 @@ export const KEY_LAYOUT: readonly string[] = [
   "B",
   "N",
   "M",
+  ",",
+  ".",
+  "/",
 ] as const;
 
-/** Visual keyboard rows for KeyFlow-style layout (bindable + display-only keys). */
+/** Visual keyboard rows for KeyFlow-style layout. */
 export type KeySlot =
   | { kind: "key"; id: string; label?: string; wide?: "sm" | "md" | "lg" }
-  | { kind: "spacer"; size?: "sm" | "md" }
-  | { kind: "add" };
+  | { kind: "spacer"; size?: "sm" | "md" };
 
 export const KEYBOARD_ROWS: readonly KeySlot[][] = [
-  // Function row (display / placeholder)
+  // Function row
   [
     { kind: "key", id: "Esc", label: "Esc" },
     { kind: "key", id: "F1", label: "F1" },
@@ -62,7 +86,6 @@ export const KEYBOARD_ROWS: readonly KeySlot[][] = [
     { kind: "key", id: "F10", label: "F10" },
     { kind: "key", id: "F11", label: "F11" },
     { kind: "key", id: "F12", label: "F12" },
-    { kind: "add" },
   ],
   // Number row
   [
@@ -79,7 +102,6 @@ export const KEYBOARD_ROWS: readonly KeySlot[][] = [
     { kind: "key", id: "0" },
     { kind: "key", id: "-" },
     { kind: "key", id: "=" },
-    { kind: "add" },
   ],
   // QWERTY
   [
@@ -93,7 +115,6 @@ export const KEYBOARD_ROWS: readonly KeySlot[][] = [
     { kind: "key", id: "I" },
     { kind: "key", id: "O" },
     { kind: "key", id: "P" },
-    { kind: "add" },
   ],
   // ASDF
   [
@@ -107,7 +128,6 @@ export const KEYBOARD_ROWS: readonly KeySlot[][] = [
     { kind: "key", id: "J" },
     { kind: "key", id: "K" },
     { kind: "key", id: "L" },
-    { kind: "add" },
   ],
   // ZXCV
   [
@@ -122,13 +142,49 @@ export const KEYBOARD_ROWS: readonly KeySlot[][] = [
     { kind: "key", id: ",", label: "," },
     { kind: "key", id: ".", label: "." },
     { kind: "key", id: "/", label: "/" },
-    { kind: "add" },
   ],
 ];
 
-/** Keys that can be bound in the current backend. */
+/** Keys that can be bound (all keys shown on the main keyboard). */
 export const BINDABLE_KEYS = new Set(KEY_LAYOUT.map((k) => k.toUpperCase()));
 
 export function isBindableKey(id: string): boolean {
   return BINDABLE_KEYS.has(id.toUpperCase());
+}
+
+/**
+ * Map a browser KeyboardEvent to a FuGuang key-grid id (Esc, F1, A, `-`, …).
+ * Returns null when the event is not a bindable grid key.
+ */
+export function eventToKeyId(e: KeyboardEvent): string | null {
+  const code = e.code;
+
+  if (code === "Escape") return "Esc";
+  if (/^F([1-9]|1[0-2])$/.test(code)) return code;
+  if (code === "Backquote") return "`";
+  if (code === "Minus") return "-";
+  if (code === "Equal") return "=";
+  if (code === "Comma") return ",";
+  if (code === "Period") return ".";
+  if (code === "Slash") return "/";
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+
+  // Fallbacks for odd WebView / layout cases
+  if (e.key === "Escape" || e.key === "Esc") return "Esc";
+  if (/^F([1-9]|1[0-2])$/.test(e.key)) return e.key;
+  if (e.key.length === 1) {
+    const ch = e.key;
+    // Prefer base (unshifted) symbol for grid ids
+    if (ch === "`" || ch === "~") return "`";
+    if (ch === "-" || ch === "_") return "-";
+    if (ch === "=" || ch === "+") return "=";
+    if (ch === "," || ch === "<") return ",";
+    if (ch === "." || ch === ">") return ".";
+    if (ch === "/" || ch === "?") return "/";
+    const upper = ch.toUpperCase();
+    if (/^[A-Z0-9]$/.test(upper) && BINDABLE_KEYS.has(upper)) return upper;
+  }
+
+  return null;
 }

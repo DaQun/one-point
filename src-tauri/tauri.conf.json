@@ -29,14 +29,15 @@
       {
         "label": "screenshot",
         "title": "浮光截图",
-        "fullscreen": true,
-        "transparent": true,
+        "fullscreen": false,
+        "transparent": false,
         "decorations": false,
         "alwaysOnTop": true,
         "visible": false,
         "skipTaskbar": true,
         "resizable": false,
-        "focus": false
+        "focus": false,
+        "backgroundColor": "#000000"
       }
     ],
     "security": {

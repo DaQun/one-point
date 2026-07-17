@@ -80,10 +80,7 @@ pub fn get_launch_on_startup() -> Result<bool, String> {
 
 /// Write/delete HKCU Run `FuGuang` and persist `settings.launch_on_startup`.
 #[tauri::command]
-pub fn set_launch_on_startup(
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> Result<(), String> {
+pub fn set_launch_on_startup(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
     startup::set_launch_on_startup(enabled)?;
     let mut guard = state.config.lock().map_err(lock_err)?;
     guard.settings.launch_on_startup = enabled;

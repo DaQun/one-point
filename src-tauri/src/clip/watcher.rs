@@ -7,8 +7,10 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::store::{ClipStore, default_clip_dir};
+use super::store::{default_clip_dir, ClipStore};
 use crate::AppState;
+
+static CLIPBOARD_IO_LOCK: Mutex<()> = Mutex::new(());
 
 /// Shared clipboard runtime: store, pause, and self-copy echo suppression.
 pub struct ClipRuntime {
@@ -139,11 +141,13 @@ fn clipboard_sequence_number() -> u32 {
 }
 
 fn read_text() -> Option<String> {
+    let _guard = CLIPBOARD_IO_LOCK.lock().ok()?;
     let mut cb = arboard::Clipboard::new().ok()?;
     cb.get_text().ok()
 }
 
 fn read_image_png() -> Option<Vec<u8>> {
+    let _guard = CLIPBOARD_IO_LOCK.lock().ok()?;
     let mut cb = arboard::Clipboard::new().ok()?;
     let img = cb.get_image().ok()?;
     let width = img.width.try_into().ok()?;
@@ -164,6 +168,7 @@ fn read_image_png() -> Option<Vec<u8>> {
 }
 
 fn read_file_list() -> Option<Vec<String>> {
+    let _guard = CLIPBOARD_IO_LOCK.lock().ok()?;
     #[cfg(windows)]
     {
         read_hdrop_paths()
@@ -176,6 +181,9 @@ fn read_file_list() -> Option<Vec<String>> {
 
 /// Write text to system clipboard.
 pub fn set_clipboard_text(text: &str) -> Result<(), String> {
+    let _guard = CLIPBOARD_IO_LOCK
+        .lock()
+        .map_err(|e| format!("剪贴板锁失败: {e}"))?;
     let mut cb = arboard::Clipboard::new().map_err(|e| format!("打开剪贴板失败: {e}"))?;
     cb.set_text(text.to_string())
         .map_err(|e| format!("写入文本失败: {e}"))
@@ -187,13 +195,26 @@ pub fn set_clipboard_image_from_png_path(path: &str) -> Result<(), String> {
     let img = image::load_from_memory(&data).map_err(|e| format!("解码图片失败: {e}"))?;
     let rgba = img.to_rgba8();
     let (w, h) = rgba.dimensions();
-    let mut cb = arboard::Clipboard::new().map_err(|e| format!("打开剪贴板失败: {e}"))?;
-    cb.set_image(arboard::ImageData {
-        width: w as usize,
-        height: h as usize,
-        bytes: rgba.into_raw().into(),
-    })
-    .map_err(|e| format!("写入图片失败: {e}"))
+
+    let _guard = CLIPBOARD_IO_LOCK
+        .lock()
+        .map_err(|e| format!("剪贴板锁失败: {e}"))?;
+
+    #[cfg(windows)]
+    {
+        return set_clipboard_image_windows(rgba.as_raw(), w, h);
+    }
+
+    #[cfg(not(windows))]
+    {
+        let mut cb = arboard::Clipboard::new().map_err(|e| format!("打开剪贴板失败: {e}"))?;
+        cb.set_image(arboard::ImageData {
+            width: w as usize,
+            height: h as usize,
+            bytes: rgba.into_raw().into(),
+        })
+        .map_err(|e| format!("写入图片失败: {e}"))
+    }
 }
 
 /// Write file paths: prefer HDROP on Windows; fall back to joined text.
@@ -270,6 +291,10 @@ fn set_hdrop_paths(paths: &[String]) -> Result<(), String> {
     };
     use windows_sys::Win32::System::Ole::CF_HDROP;
 
+    let _guard = CLIPBOARD_IO_LOCK
+        .lock()
+        .map_err(|e| format!("剪贴板锁失败: {e}"))?;
+
     // DROPFILES + double-null-terminated wide path list.
     #[repr(C)]
     struct DropFiles {
@@ -328,5 +353,135 @@ fn set_hdrop_paths(paths: &[String]) -> Result<(), String> {
         // Ownership of hmem transferred to the clipboard — do not free.
         CloseClipboard();
     }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn set_clipboard_image_windows(rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
+    use std::ptr;
+    use windows_sys::Win32::Foundation::{GlobalFree, HANDLE};
+    use windows_sys::Win32::Graphics::Gdi::{BITMAPINFOHEADER, BI_RGB};
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT,
+    };
+
+    const CF_DIB: u32 = 8;
+    const OPEN_ATTEMPTS: usize = 12;
+
+    let width_i32 = i32::try_from(width).map_err(|_| "图片宽度过大".to_string())?;
+    let height_i32 = i32::try_from(height).map_err(|_| "图片高度过大".to_string())?;
+    let pixel_len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| "图片尺寸过大".to_string())?;
+    if rgba.len() != pixel_len {
+        return Err("图片像素数据不完整".into());
+    }
+
+    let header_size = std::mem::size_of::<BITMAPINFOHEADER>();
+    let allocation_size = header_size
+        .checked_add(pixel_len)
+        .ok_or_else(|| "图片尺寸过大".to_string())?;
+
+    // Clipboard access is process-global and can be briefly occupied by another app.
+    let mut opened = false;
+    for attempt in 0..OPEN_ATTEMPTS {
+        if unsafe { OpenClipboard(ptr::null_mut()) } != 0 {
+            opened = true;
+            break;
+        }
+        if attempt + 1 < OPEN_ATTEMPTS {
+            thread::sleep(Duration::from_millis(8));
+        }
+    }
+    if !opened {
+        return Err(format!(
+            "打开剪贴板失败: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+
+    struct ClipboardCloseGuard;
+    impl Drop for ClipboardCloseGuard {
+        fn drop(&mut self) {
+            unsafe {
+                CloseClipboard();
+            }
+        }
+    }
+    let clipboard_guard = ClipboardCloseGuard;
+
+    if unsafe { EmptyClipboard() } == 0 {
+        return Err(format!(
+            "清空剪贴板失败: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+
+    let hmem = unsafe { GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, allocation_size) };
+    if hmem.is_null() {
+        return Err("分配剪贴板内存失败".into());
+    }
+
+    let memory = unsafe { GlobalLock(hmem) as *mut u8 };
+    if memory.is_null() {
+        unsafe {
+            GlobalFree(hmem);
+        }
+        return Err("锁定剪贴板内存失败".into());
+    }
+
+    let header = BITMAPINFOHEADER {
+        biSize: header_size as u32,
+        biWidth: width_i32,
+        // Positive height stores rows bottom-up, as required by CF_DIB.
+        biHeight: height_i32,
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB,
+        biSizeImage: pixel_len as u32,
+        biXPelsPerMeter: 0,
+        biYPelsPerMeter: 0,
+        biClrUsed: 0,
+        biClrImportant: 0,
+    };
+
+    unsafe {
+        ptr::copy_nonoverlapping(
+            (&header as *const BITMAPINFOHEADER).cast::<u8>(),
+            memory,
+            header_size,
+        );
+        let pixels = memory.add(header_size);
+        let row_bytes = width as usize * 4;
+        for dest_y in 0..height as usize {
+            let source_y = height as usize - 1 - dest_y;
+            let source_row = &rgba[source_y * row_bytes..(source_y + 1) * row_bytes];
+            let dest_row = pixels.add(dest_y * row_bytes);
+            for x in 0..width as usize {
+                let source = x * 4;
+                let dest = dest_row.add(source);
+                *dest = source_row[source + 2];
+                *dest.add(1) = source_row[source + 1];
+                *dest.add(2) = source_row[source];
+                *dest.add(3) = 0xff;
+            }
+        }
+        GlobalUnlock(hmem);
+    }
+
+    if unsafe { SetClipboardData(CF_DIB, hmem as HANDLE) }.is_null() {
+        let error = std::io::Error::last_os_error();
+        drop(clipboard_guard);
+        unsafe {
+            GlobalFree(hmem);
+        }
+        return Err(format!("写入图片失败: {error}"));
+    }
+
+    // SetClipboardData owns hmem after success.
     Ok(())
 }

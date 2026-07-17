@@ -25,10 +25,7 @@ pub fn list_clips(
 }
 
 #[tauri::command]
-pub fn toggle_favorite(
-    runtime: State<'_, ClipRuntime>,
-    id: String,
-) -> Result<bool, String> {
+pub fn toggle_favorite(runtime: State<'_, ClipRuntime>, id: String) -> Result<bool, String> {
     let mut store = runtime
         .store
         .lock()
@@ -69,10 +66,7 @@ pub fn is_clip_paused(runtime: State<'_, ClipRuntime>) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub fn copy_clip_to_clipboard(
-    runtime: State<'_, ClipRuntime>,
-    id: String,
-) -> Result<(), String> {
+pub fn copy_clip_to_clipboard(runtime: State<'_, ClipRuntime>, id: String) -> Result<(), String> {
     write_clip_to_system(&runtime, &id)
 }
 

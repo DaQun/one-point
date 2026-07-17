@@ -1,4 +1,6 @@
-import type { DragEvent } from "react";
+import { useEffect, useState, type PointerEvent } from "react";
+import { actionGlyph } from "../lib/actions";
+import { loadAppIconSrc } from "../lib/appIcons";
 import type { Binding } from "../lib/types";
 import { isBindableKey } from "../lib/keys";
 
@@ -11,11 +13,7 @@ export interface KeyCellProps {
   dropTarget: boolean;
   onActivate: (keyId: string) => void;
   onContextMenu: (keyId: string, x: number, y: number) => void;
-  onDragStart: (keyId: string) => void;
-  onDragOver: (keyId: string, e: DragEvent) => void;
-  onDragLeave: (keyId: string) => void;
-  onDrop: (keyId: string) => void;
-  onDragEnd: () => void;
+  onPointerDragStart: (keyId: string, event: PointerEvent<HTMLButtonElement>) => void;
 }
 
 function truncateTitle(title: string, max = 6): string {
@@ -33,16 +31,7 @@ function bindingGlyph(binding: Binding): string {
     case "url":
       return "🌐";
     case "action":
-      switch (binding.action) {
-        case "clipboard":
-          return "📋";
-        case "screenshot":
-          return "📷";
-        case "draft":
-          return "Aa";
-        default:
-          return "⚡";
-      }
+      return actionGlyph(binding.action);
     default:
       return "·";
   }
@@ -61,10 +50,21 @@ function glyphClass(binding?: Binding): string {
       if (binding.action === "clipboard") return "kf-key__glyph--clip";
       if (binding.action === "screenshot") return "kf-key__glyph--shot";
       if (binding.action === "draft") return "kf-key__glyph--draft";
+      if (binding.action?.startsWith("settings_")) return "kf-key__glyph--settings";
       return "kf-key__glyph--action";
     default:
       return "kf-key__glyph--app";
   }
+}
+
+/** Paths that can resolve to a Windows shell icon. */
+function iconPathForBinding(binding?: Binding): string | null {
+  if (!binding) return null;
+  if (binding.type === "app" || binding.type === "folder") {
+    const p = binding.path?.trim();
+    return p || null;
+  }
+  return null;
 }
 
 export function KeyCell({
@@ -76,23 +76,33 @@ export function KeyCell({
   dropTarget,
   onActivate,
   onContextMenu,
-  onDragStart,
-  onDragOver,
-  onDragLeave,
-  onDrop,
-  onDragEnd,
+  onPointerDragStart,
 }: KeyCellProps) {
   const bindable = bindableProp ?? isBindableKey(keyId);
   const filled = Boolean(binding);
   const title = filled ? truncateTitle(binding!.title || keyId) : "";
   const corner = displayLabel ?? keyId;
+  const filePath = iconPathForBinding(binding);
+  const [iconSrc, setIconSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!filePath) {
+      setIconSrc(null);
+      return;
+    }
+    let cancelled = false;
+    setIconSrc(null);
+    void loadAppIconSrc(filePath).then((src) => {
+      if (!cancelled) setIconSrc(src);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [filePath]);
 
   if (!bindable) {
     return (
-      <div
-        className="kf-key kf-key--muted"
-        title={`${corner}（占位）`}
-      >
+      <div className="kf-key kf-key--muted" title={`${corner}（占位）`}>
         <span className="kf-key__corner">{corner}</span>
         <span className="kf-key__glyph kf-key__glyph--empty">·</span>
         <span className="kf-key__name">{corner}</span>
@@ -111,36 +121,33 @@ export function KeyCell({
       ]
         .filter(Boolean)
         .join(" ")}
-      draggable={filled}
-      title={filled ? `${keyId} · ${binding!.title}` : `绑定 ${keyId}`}
+      data-key-id={keyId}
+      draggable={false}
+      title={
+        filled
+          ? `${keyId} · ${binding!.title}（按住拖动可移动或交换）`
+          : `绑定 ${keyId}`
+      }
+      aria-grabbed={dragging || undefined}
       onClick={() => onActivate(keyId)}
+      onPointerDown={(e) => onPointerDragStart(keyId, e)}
       onContextMenu={(e) => {
         e.preventDefault();
         onContextMenu(keyId, e.clientX, e.clientY);
       }}
-      onDragStart={(e) => {
-        if (!filled) {
-          e.preventDefault();
-          return;
-        }
-        e.dataTransfer.setData("text/plain", keyId);
-        e.dataTransfer.effectAllowed = "move";
-        onDragStart(keyId);
-      }}
-      onDragOver={(e) => onDragOver(keyId, e)}
-      onDragLeave={() => onDragLeave(keyId)}
-      onDrop={(e) => {
-        e.preventDefault();
-        onDrop(keyId);
-      }}
-      onDragEnd={onDragEnd}
     >
       <span className="kf-key__corner">{corner}</span>
       {filled ? (
         <>
-          <span className={`kf-key__glyph ${glyphClass(binding)}`}>
-            {bindingGlyph(binding!)}
-          </span>
+          {iconSrc ? (
+            <span className="kf-key__glyph kf-key__glyph--icon">
+              <img src={iconSrc} alt="" draggable={false} />
+            </span>
+          ) : (
+            <span className={`kf-key__glyph ${glyphClass(binding)}`}>
+              {bindingGlyph(binding!)}
+            </span>
+          )}
           <span className="kf-key__name">{title}</span>
         </>
       ) : (

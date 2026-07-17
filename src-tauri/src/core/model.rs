@@ -12,9 +12,48 @@ pub enum BindingType {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionId {
+    // —— 浮光内置 UI ——
     Clipboard,
     Screenshot,
     Draft,
+    // —— Windows 设置（ms-settings:）——
+    /// 设置首页
+    SettingsHome,
+    /// 网络和 Internet
+    SettingsNetwork,
+    /// WLAN / Wi‑Fi
+    SettingsWifi,
+    /// 以太网
+    SettingsEthernet,
+    /// 蓝牙和其他设备
+    SettingsBluetooth,
+    /// 显示
+    SettingsDisplay,
+    /// 声音
+    SettingsSound,
+    /// 应用和功能
+    SettingsApps,
+    /// 关于本机
+    SettingsAbout,
+    /// Windows 更新
+    SettingsUpdate,
+    /// 电源和电池 / 电源睡眠
+    SettingsPower,
+    /// 个性化
+    SettingsPersonalization,
+    /// 隐私和安全性
+    SettingsPrivacy,
+    /// 时间和语言
+    SettingsTime,
+    /// 存储
+    SettingsStorage,
+    // —— 系统工具 ——
+    TaskManager,
+    RecycleBin,
+    Calculator,
+    Notepad,
+    ControlPanel,
+    Explorer,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -124,11 +163,15 @@ impl AppConfig {
     }
 }
 
+/// All keys shown on the main keyboard UI (bindable).
 pub const KEY_LAYOUT: &[&str] = &[
-    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=",
-    "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P",
-    "A", "S", "D", "F", "G", "H", "J", "K", "L",
-    "Z", "X", "C", "V", "B", "N", "M",
+    // Function row
+    "Esc", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    // Number row
+    "`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", // QWERTY
+    "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", // ASDF
+    "A", "S", "D", "F", "G", "H", "J", "K", "L", // ZXCV
+    "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/",
 ];
 
 /// Validate a binding before save or execute. Chinese error messages for UI.
@@ -219,8 +262,14 @@ mod tests {
             title: "B".into(),
         });
         c.swap_bindings("A", "B");
-        assert_eq!(c.binding_for_key("A").unwrap().url.as_deref(), Some("https://b.test"));
-        assert_eq!(c.binding_for_key("B").unwrap().url.as_deref(), Some("https://a.test"));
+        assert_eq!(
+            c.binding_for_key("A").unwrap().url.as_deref(),
+            Some("https://b.test")
+        );
+        assert_eq!(
+            c.binding_for_key("B").unwrap().url.as_deref(),
+            Some("https://a.test")
+        );
     }
 
     #[test]

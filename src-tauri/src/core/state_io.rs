@@ -46,8 +46,7 @@ pub fn load_state() -> AppUiState {
 pub fn save_state(state: &AppUiState) -> Result<(), String> {
     let dir = config_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("创建状态目录失败: {e}"))?;
-    let json =
-        serde_json::to_string_pretty(state).map_err(|e| format!("序列化状态失败: {e}"))?;
+    let json = serde_json::to_string_pretty(state).map_err(|e| format!("序列化状态失败: {e}"))?;
     fs::write(state_path(), json).map_err(|e| format!("写入状态失败: {e}"))
 }
 

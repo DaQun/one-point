@@ -364,6 +364,9 @@ export function ClipboardPanel({ onBack }: ClipboardPanelProps) {
                       src={thumb}
                       alt=""
                       loading="lazy"
+                      draggable={false}
+                      // Hide WebView native menu (Copy image / Copy image address → asset.localhost)
+                      onContextMenu={(e) => e.preventDefault()}
                       onError={(e) => {
                         (e.target as HTMLImageElement).style.display = "none";
                       }}

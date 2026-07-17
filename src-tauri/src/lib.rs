@@ -10,12 +10,12 @@ use std::sync::Mutex;
 use tauri::Manager;
 use tauri_plugin_global_shortcut::ShortcutState;
 
-use crate::clip::watcher::{ClipRuntime, start_watcher};
+use crate::clip::watcher::{start_watcher, ClipRuntime};
 use crate::core::config_io;
 use crate::core::model::AppConfig;
 use crate::shell::hotkeys::{self, HotkeyManager};
-use crate::shell::{single_instance, tray};
 use crate::shell::tray::TrayState;
+use crate::shell::{single_instance, tray};
 use crate::shot::ShotFrameCache;
 
 pub struct AppState {
@@ -55,9 +55,7 @@ pub fn run() {
             match ClipRuntime::open_default(limit) {
                 Ok(rt) => rt,
                 Err(e) => {
-                    eprintln!(
-                        "[FuGuang/浮光] clipboard store open failed — 剪贴历史打开失败: {e}"
-                    );
+                    eprintln!("[FuGuang/浮光] clipboard store open failed — 剪贴历史打开失败: {e}");
                     let fallback = std::env::temp_dir().join("FuGuang-clipboard");
                     ClipRuntime::open_at(fallback, limit).unwrap_or_else(|e2| {
                         panic!("clipboard store fallback failed: {e2}");
@@ -77,9 +75,7 @@ pub fn run() {
                 }
                 Err(e) => {
                     // Visible failure: without tray the user may have no UI entry point.
-                    eprintln!(
-                        "[FuGuang/浮光] tray setup failed — 系统托盘初始化失败: {e}"
-                    );
+                    eprintln!("[FuGuang/浮光] tray setup failed — 系统托盘初始化失败: {e}");
                 }
             }
 
@@ -153,6 +149,9 @@ pub fn run() {
             commands::shot_cmd::start_screenshot,
             commands::shot_cmd::switch_screenshot_monitor,
             commands::shot_cmd::list_shot_monitors,
+            commands::shot_cmd::list_snap_windows,
+            commands::shot_cmd::get_shot_session,
+            commands::shot_cmd::mark_screenshot_ready,
             commands::shot_cmd::cancel_screenshot,
             commands::shot_cmd::crop_screenshot_region,
             commands::shot_cmd::save_screenshot,

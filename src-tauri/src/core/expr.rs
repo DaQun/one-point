@@ -22,7 +22,10 @@ pub fn eval_simple_expr(input: &str) -> Option<String> {
         }
     }
 
-    let mut p = Parser { chars: &chars, i: 0 };
+    let mut p = Parser {
+        chars: &chars,
+        i: 0,
+    };
     let value = p.parse_expr()?;
     p.skip_ws();
     if p.i != chars.len() {

@@ -82,8 +82,7 @@ impl ClipStore {
             self.items.clear();
             return Ok(());
         }
-        let content =
-            fs::read_to_string(&path).map_err(|e| format!("读取剪贴历史失败: {e}"))?;
+        let content = fs::read_to_string(&path).map_err(|e| format!("读取剪贴历史失败: {e}"))?;
         let persist: ClipPersist =
             serde_json::from_str(&content).map_err(|e| format!("解析剪贴历史失败: {e}"))?;
         self.items = persist.items;
@@ -226,8 +225,7 @@ impl ClipStore {
     /// Clear non-favorites only when `keep_favorites` is true; otherwise clear all.
     pub fn clear(&mut self, keep_favorites: bool) -> Result<(), String> {
         let removed: Vec<ClipItem> = if keep_favorites {
-            let (keep, drop): (Vec<_>, Vec<_>) =
-                self.items.drain(..).partition(|i| i.favorite);
+            let (keep, drop): (Vec<_>, Vec<_>) = self.items.drain(..).partition(|i| i.favorite);
             self.items = keep;
             drop
         } else {
@@ -345,11 +343,20 @@ mod tests {
             .map(|i| i.text.clone().unwrap_or_default())
             .collect();
         assert_eq!(store.list_all().len(), 2);
-        assert!(texts.contains(&"b".to_string()), "favorite b kept: {texts:?}");
-        assert!(texts.contains(&"c".to_string()), "new c present: {texts:?}");
-        assert!(!texts.contains(&"a".to_string()), "old a evicted: {texts:?}");
         assert!(
-            store.list_all().iter().any(|i| i.text.as_deref() == Some("b") && i.favorite),
+            texts.contains(&"b".to_string()),
+            "favorite b kept: {texts:?}"
+        );
+        assert!(texts.contains(&"c".to_string()), "new c present: {texts:?}");
+        assert!(
+            !texts.contains(&"a".to_string()),
+            "old a evicted: {texts:?}"
+        );
+        assert!(
+            store
+                .list_all()
+                .iter()
+                .any(|i| i.text.as_deref() == Some("b") && i.favorite),
             "b still favorite"
         );
     }

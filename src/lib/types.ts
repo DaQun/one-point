@@ -2,7 +2,32 @@
 
 export type BindingType = "app" | "folder" | "url" | "action";
 
-export type ActionId = "clipboard" | "screenshot" | "draft";
+/** Keep in sync with Rust `ActionId` (serde snake_case). */
+export type ActionId =
+  | "clipboard"
+  | "screenshot"
+  | "draft"
+  | "settings_home"
+  | "settings_network"
+  | "settings_wifi"
+  | "settings_ethernet"
+  | "settings_bluetooth"
+  | "settings_display"
+  | "settings_sound"
+  | "settings_apps"
+  | "settings_about"
+  | "settings_update"
+  | "settings_power"
+  | "settings_personalization"
+  | "settings_privacy"
+  | "settings_time"
+  | "settings_storage"
+  | "task_manager"
+  | "recycle_bin"
+  | "calculator"
+  | "notepad"
+  | "control_panel"
+  | "explorer";
 
 export interface Binding {
   key: string;

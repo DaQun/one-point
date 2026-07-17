@@ -4,7 +4,7 @@ import { AppSearch } from "../components/AppSearch";
 import { BindWizard } from "../components/BindWizard";
 import { HomeDock } from "../components/HomeDock";
 import { KeyGrid } from "../components/KeyGrid";
-import { KEY_LAYOUT } from "../lib/keys";
+import { eventToKeyId, isBindableKey } from "../lib/keys";
 import type { AppConfig, Binding } from "../lib/types";
 import { defaultAppConfigV1 } from "../lib/types";
 
@@ -20,8 +20,6 @@ export interface PanelPageProps {
   /** External request to open search (top bar). */
   openSearchToken?: number;
 }
-
-const KEY_SET = new Set(KEY_LAYOUT.map((k) => k.toUpperCase()));
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -128,21 +126,8 @@ export function PanelPage({
         return;
       }
 
-      if (e.key === "Escape") {
-        if (ctxMenuOpen) {
-          e.preventDefault();
-          return;
-        }
-        e.preventDefault();
-        if (mode === "search") {
-          setMode("grid");
-        } else {
-          void invoke("hide_panel").catch((err) => console.error("hide_panel", err));
-        }
-        return;
-      }
-
-      if (e.key === " " || e.code === "Space") {
+      // Space alone opens search — ignore with modifiers (Alt+Space is summon toggle)
+      if ((e.key === " " || e.code === "Space") && !e.altKey && !e.ctrlKey && !e.metaKey) {
         if (mode === "grid") {
           e.preventDefault();
           setMode("search");
@@ -150,27 +135,53 @@ export function PanelPage({
         return;
       }
 
-      if (mode !== "grid") return;
+      if (mode !== "grid") {
+        if (e.key === "Escape") {
+          if (ctxMenuOpen) {
+            e.preventDefault();
+            return;
+          }
+          e.preventDefault();
+          if (mode === "search") setMode("grid");
+        }
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-      let keyId: string | null = null;
-      if (e.key.length === 1) {
-        const ch = e.key.toUpperCase();
-        if (KEY_SET.has(ch)) keyId = ch;
-      }
-      if (!keyId && (e.key === "-" || e.key === "=")) {
-        keyId = e.key;
+      const keyId = eventToKeyId(e);
+      if (!keyId || !isBindableKey(keyId)) {
+        if (e.key === "Escape") {
+          if (ctxMenuOpen) {
+            e.preventDefault();
+            return;
+          }
+          e.preventDefault();
+          void invoke("hide_panel").catch((err) => console.error("hide_panel", err));
+        }
+        return;
       }
 
-      if (keyId) {
-        e.preventDefault();
-        void onKeyActivate(keyId);
+      // Esc with a binding runs the binding; unbound Esc still hides the panel.
+      if (keyId === "Esc") {
+        const bound = config.bindings.some((b) => b.key.toUpperCase() === "ESC");
+        if (!bound) {
+          if (ctxMenuOpen) {
+            e.preventDefault();
+            return;
+          }
+          e.preventDefault();
+          void invoke("hide_panel").catch((err) => console.error("hide_panel", err));
+          return;
+        }
       }
+
+      e.preventDefault();
+      void onKeyActivate(keyId);
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, closeWizard, ctxMenuOpen, mode, onKeyActivate, wizardKey]);
+  }, [active, closeWizard, config.bindings, ctxMenuOpen, mode, onKeyActivate, wizardKey]);
 
   return (
     <section className="kf-home">
@@ -240,6 +251,7 @@ export function PanelPage({
             onOpenClipboard={onOpenClipboard}
             onOpenScreenshot={onOpenScreenshot}
             onPlaceholder={(name) => setStatus(`${name} · 即将推出`)}
+            onError={(msg) => setStatus(msg)}
           />
         </>
       )}

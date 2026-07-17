@@ -6,6 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { loadAppIconSrc } from "../lib/appIcons";
 
 export interface AppEntry {
   name: string;
@@ -26,6 +27,7 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
   const [highlight, setHighlight] = useState(0);
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState<string | null>(null);
+  const [iconSrc, setIconSrc] = useState<Record<string, string>>({});
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queryRef = useRef(query);
@@ -70,6 +72,19 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [query, runSearch]);
+
+  useEffect(() => {
+    let cancelled = false;
+    for (const app of results) {
+      void loadAppIconSrc(app.path).then((src) => {
+        if (cancelled || !src) return;
+        setIconSrc((prev) => (prev[app.path] ? prev : { ...prev, [app.path]: src }));
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [results]);
 
   const launch = useCallback(
     async (entry: AppEntry) => {
@@ -155,9 +170,20 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
                 onMouseEnter={() => setHighlight(i)}
                 onClick={() => void launch(app)}
               >
-                <span className="app-search-item-name">{app.name}</span>
-                <span className="app-search-item-path" title={app.path}>
-                  {app.path}
+                <span className="app-search-item-icon" aria-hidden>
+                  {iconSrc[app.path] ? (
+                    <img src={iconSrc[app.path]} alt="" />
+                  ) : (
+                    <span className="app-search-item-icon-fallback">
+                      {(app.name[0] || "?").toUpperCase()}
+                    </span>
+                  )}
+                </span>
+                <span className="app-search-item-text">
+                  <span className="app-search-item-name">{app.name}</span>
+                  <span className="app-search-item-path" title={app.path}>
+                    {app.path}
+                  </span>
                 </span>
               </button>
             </li>

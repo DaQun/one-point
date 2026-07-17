@@ -67,44 +67,10 @@ function MainApp() {
     };
   }, []);
 
-  useEffect(() => {
-    if (view !== "panel") return;
-    let cancelled = false;
-    let hideTimer: number | undefined;
-    let unlisten: (() => void) | undefined;
-    let hadFocus = false;
-    const win = getCurrentWindow();
-    win.onFocusChanged(({ payload: focused }) => {
-      if (cancelled) return;
-      if (focused) {
-        hadFocus = true;
-        if (hideTimer !== undefined) {
-          window.clearTimeout(hideTimer);
-          hideTimer = undefined;
-        }
-        return;
-      }
-      if (!hadFocus) return;
-      if (suppressBlurHideRef.current) return;
-      if (hideTimer !== undefined) window.clearTimeout(hideTimer);
-      hideTimer = window.setTimeout(() => {
-        if (cancelled || suppressBlurHideRef.current || !hadFocus) return;
-        hadFocus = false;
-        void invoke("hide_panel").catch((err) => console.error("hide_panel on blur", err));
-      }, 250);
-    }).then((fn) => {
-      if (cancelled) {
-        fn();
-        return;
-      }
-      unlisten = fn;
-    });
-    return () => {
-      cancelled = true;
-      if (hideTimer !== undefined) window.clearTimeout(hideTimer);
-      unlisten?.();
-    };
-  }, [view]);
+  // Note: do NOT auto-hide the panel on focus loss.
+  // Blur-to-hide made the window disappear immediately when anything else
+  // took focus (scripts, Explorer, dual-monitor focus races), so users
+  // thought the app "never started". Hide only via hotkey toggle, ×, Esc.
 
   const dismissFirstRun = useCallback(async () => {
     try {

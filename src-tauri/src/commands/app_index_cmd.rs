@@ -2,16 +2,25 @@
 
 use crate::app_index::{self, AppEntry};
 
+/// Search Start Menu apps. Optional `limit` (default 10, max 100).
 #[tauri::command]
-pub fn search_apps(query: String) -> Result<Vec<AppEntry>, String> {
+pub fn search_apps(query: String, limit: Option<usize>) -> Result<Vec<AppEntry>, String> {
     let apps = app_index::ensure_index()?;
-    Ok(app_index::filter_apps(&apps, &query))
+    let limit = limit.unwrap_or(10);
+    Ok(app_index::filter_apps_limit(&apps, &query, limit))
 }
 
 #[tauri::command]
 pub fn refresh_app_index() -> Result<usize, String> {
     let apps = app_index::refresh_index()?;
     Ok(apps.len())
+}
+
+/// Extract (and cache) the Windows shell icon for a file path; returns absolute PNG path.
+#[tauri::command]
+pub fn get_file_icon(path: String) -> Result<String, String> {
+    let png = app_index::icon::icon_png_path(&path)?;
+    Ok(png.to_string_lossy().into_owned())
 }
 
 /// Launch an app or shortcut path from search results.

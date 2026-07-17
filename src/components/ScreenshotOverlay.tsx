@@ -8,19 +8,37 @@ import {
 } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { AnnotateCanvas } from "./AnnotateCanvas";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  AnnotateCanvas,
+  type AnnotateCanvasHandle,
+  type AnnotateTool,
+} from "./AnnotateCanvas";
 
 /**
  * Fullscreen region select (screenshot webview).
  *
- * Freeze-only pipeline (no live capture_region, no window snap):
+ * Freeze-only pipeline + WeChat-style window snap:
  * - Selection is always **normalized 0..1** relative to the overlay (= freeze image).
  * - CSS uses **percentage** left/top/width/height.
  * - Crop sends only nx/ny/nw/nh; Rust multiplies by full-res freeze pixels in session.
+ * - Hover highlights topmost window under cursor; click (no drag) selects it.
  */
 
 type Phase = "select" | "adjust" | "annotate";
 type ResizeHandle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
+const DIRECT_ANNOTATE_TOOLS: {
+  id: AnnotateTool;
+  label: string;
+  icon: string;
+  shortcut: string;
+}[] = [
+  { id: "rect", label: "矩形", icon: "□", shortcut: "R" },
+  { id: "arrow", label: "箭头", icon: "↗", shortcut: "A" },
+  { id: "text", label: "文字", icon: "T", shortcut: "T" },
+  { id: "mosaic", label: "马赛克", icon: "▦", shortcut: "M" },
+];
 
 /** Normalized rect: x,y,w,h each in [0,1]. */
 interface NormRect {
@@ -36,16 +54,179 @@ interface ScreenshotResetPayload {
   pixelWidth?: number;
   pixelHeight?: number;
   monitorCount?: number;
+  /** Top-level windows on this monitor, Z-order top → bottom. */
+  snapWindows?: NormRect[];
+}
+
+interface ShotSessionDto {
+  active: boolean;
+  monitorIndex: number;
+  monitorCount: number;
+  freezePath?: string | null;
+  pixelWidth: number;
+  pixelHeight: number;
+  snapWindows: NormRect[];
+  snapJsonPath?: string | null;
 }
 
 const HANDLES: ResizeHandle[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
-const MIN_NORM = 0.002; // ~0.2% of screen — reject tiny drags
+/**
+ * Resize-handle floor only. NEVER use this to invent a free-drag / click stamp.
+ * On 1920×1080, 0.002 ≈ 4×2 px — that was the persistent green ghost at the cursor.
+ */
+const MIN_NORM = 0.002;
+/** Physical pixels: any painted or committed rect must be at least this on both edges. */
+const MIN_PAINT_PX = 16;
+/** Movement below this is treated as click jitter, not a region drag. */
+const DRAG_START_PX = 6;
+const IPC_TIMEOUT_MS = 15_000;
+const SAVE_TIMEOUT_MS = 30_000;
+
+function errorMessage(error: unknown, fallback: string): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  return fallback;
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function withTimeout<T>(
+  promise: Promise<T>,
+  label: string,
+  timeoutMs = IPC_TIMEOUT_MS,
+): Promise<T> {
+  let timer: number | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = window.setTimeout(
+          () => reject(new Error(`${label}超时，请重试`)),
+          timeoutMs,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer != null) window.clearTimeout(timer);
+  }
+}
+
+type FugangSnapWindow = Window & {
+  __fugangSnapList?: NormRect[];
+  __fugangSnapTeardown?: () => void;
+  __fugangHitSnap?: (nx: number, ny: number) => NormRect | null;
+  __fugangSnapLocked?: boolean;
+  /** Exact rect currently painted as the green hover box (source of truth). */
+  __fugangLastHoverSnap?: NormRect | null;
+};
+
+/** Prefer native list (same list that paints the green box). */
+function currentSnapList(refList: NormRect[]): NormRect[] {
+  try {
+    const native = (window as FugangSnapWindow).__fugangSnapList;
+    if (Array.isArray(native) && native.length > 0) return native;
+  } catch {
+    /* */
+  }
+  return refList;
+}
+
+/** The green box the user actually sees right now (must equal click selection). */
+function lastPaintedSnap(): NormRect | null {
+  try {
+    const r = (window as FugangSnapWindow).__fugangLastHoverSnap;
+    if (
+      r &&
+      Number.isFinite(r.x) &&
+      Number.isFinite(r.y) &&
+      Number.isFinite(r.w) &&
+      Number.isFinite(r.h) &&
+      r.w >= 0.02 &&
+      r.h >= 0.02
+    ) {
+      return { x: r.x, y: r.y, w: r.w, h: r.h };
+    }
+  } catch {
+    /* */
+  }
+  return null;
+}
+
+/**
+ * Hit-test for the window under the pointer.
+ * Prefer currently painted green box, then native hit, then React list.
+ * Rejects any sub-16px-norm garbage so click never selects a 4×2 stamp.
+ */
+function resolveSnapAt(
+  p: { x: number; y: number },
+  refList: NormRect[],
+  fallback?: NormRect | null,
+): NormRect | null {
+  const accept = (r: NormRect | null | undefined): NormRect | null => {
+    if (!r) return null;
+    // Normalized floor ~16px on 1080p: 16/1080≈0.015 — use 0.02 hard floor.
+    if (r.w < 0.02 || r.h < 0.02) return null;
+    if (![r.x, r.y, r.w, r.h].every((v) => Number.isFinite(v))) return null;
+    return { x: r.x, y: r.y, w: r.w, h: r.h };
+  };
+
+  const painted = accept(lastPaintedSnap());
+  if (painted) return painted;
+  try {
+    const hitFn = (window as FugangSnapWindow).__fugangHitSnap;
+    if (typeof hitFn === "function") {
+      const r = accept(hitFn(p.x, p.y));
+      if (r) return r;
+    }
+  } catch {
+    /* */
+  }
+  const list = currentSnapList(refList);
+  const hit = accept(hitSnapWindow(p, list));
+  if (hit) return hit;
+  return accept(fallback ?? null);
+}
+
+function tearDownNativeSnap() {
+  document.body.classList.add("shot-selected");
+  try {
+    (window as FugangSnapWindow).__fugangSnapTeardown?.();
+  } catch {
+    /* */
+  }
+  try {
+    // Hard kill every residual native paint node (0-size bordered box = 2×4 ghost).
+    document.getElementById("fugang-native-snap")?.remove();
+    document.getElementById("fugang-native-snap-box")?.remove();
+    document.getElementById("fugang-native-snap-chip")?.remove();
+    (window as FugangSnapWindow).__fugangSnapLocked = true;
+    (window as FugangSnapWindow).__fugangLastHoverSnap = null;
+    (window as FugangSnapWindow).__fugangHitSnap = undefined;
+  } catch {
+    /* */
+  }
+}
 
 function clamp01(v: number): number {
   return Math.min(1, Math.max(0, v));
 }
 
+/** Clamp into view. Does NOT inflate near-zero sizes (that created the 4×2 ghost). */
 function clampNorm(r: NormRect): NormRect {
+  let { x, y, w, h } = r;
+  w = Math.min(1, Math.max(0, w));
+  h = Math.min(1, Math.max(0, h));
+  x = clamp01(x);
+  y = clamp01(y);
+  if (x + w > 1) x = 1 - w;
+  if (y + h > 1) y = 1 - h;
+  return { x, y, w, h };
+}
+
+/** Resize only: keep a tiny non-zero edge so handles don't collapse to nothing. */
+function clampNormResize(r: NormRect): NormRect {
   let { x, y, w, h } = r;
   w = Math.min(1, Math.max(MIN_NORM, w));
   h = Math.min(1, Math.max(MIN_NORM, h));
@@ -54,6 +235,14 @@ function clampNorm(r: NormRect): NormRect {
   if (x + w > 1) x = 1 - w;
   if (y + h > 1) y = 1 - h;
   return { x, y, w, h };
+}
+
+function isPaintableRect(r: NormRect | null | undefined, pw: number, ph: number): r is NormRect {
+  if (!r) return false;
+  if (![r.x, r.y, r.w, r.h].every((v) => Number.isFinite(v))) return false;
+  const w = r.w * Math.max(pw, 1);
+  const h = r.h * Math.max(ph, 1);
+  return w >= MIN_PAINT_PX && h >= MIN_PAINT_PX;
 }
 
 /** Pointer client coords → 0..1 relative to overlay element. */
@@ -79,7 +268,11 @@ function clientToNorm(
   };
 }
 
-function buildNorm(
+/**
+ * Raw free-drag rect (no MIN_NORM inflate).
+ * Inflating jitter to MIN_NORM was the source of the visible ~4×2 stamp.
+ */
+function buildNormRaw(
   x1: number,
   y1: number,
   x2: number,
@@ -95,7 +288,26 @@ function buildNorm(
   }
   const x = x2 >= x1 ? x1 : x1 - w;
   const y = y2 >= y1 ? y1 : y1 - h;
-  return clampNorm({ x, y, w, h });
+  return {
+    x: clamp01(x),
+    y: clamp01(y),
+    w: Math.min(1, Math.max(0, w)),
+    h: Math.min(1, Math.max(0, h)),
+  };
+}
+
+function hasDragIntent(
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+  el: HTMLElement | null,
+): boolean {
+  const bounds = el?.getBoundingClientRect();
+  const width = Math.max(bounds?.width ?? window.innerWidth, 1);
+  const height = Math.max(bounds?.height ?? window.innerHeight, 1);
+  return (
+    Math.abs(end.x - start.x) * width >= DRAG_START_PX ||
+    Math.abs(end.y - start.y) * height >= DRAG_START_PX
+  );
 }
 
 function applyResizeNorm(
@@ -136,7 +348,7 @@ function applyResizeNorm(
     }
   }
 
-  return clampNorm({ x, y, w, h });
+  return clampNormResize({ x, y, w, h });
 }
 
 function handleCursor(handle: ResizeHandle): string {
@@ -167,8 +379,8 @@ function normStyle(r: NormRect): CSSProperties {
 }
 
 function handleStyleNorm(r: NormRect, handle: ResizeHandle): CSSProperties {
-  const size = 10;
-  const half = size / 2;
+  // WeChat uses ~8px corner/edge grips; CSS sets final size — only position here.
+  const half = 4;
   let leftPct = r.x + r.w / 2;
   let topPct = r.y + r.h / 2;
   if (handle.includes("w")) leftPct = r.x;
@@ -180,18 +392,17 @@ function handleStyleNorm(r: NormRect, handle: ResizeHandle): CSSProperties {
   return {
     left: `calc(${leftPct * 100}% - ${half}px)`,
     top: `calc(${topPct * 100}% - ${half}px)`,
-    width: size,
-    height: size,
     cursor: handleCursor(handle),
   };
 }
 
-function clampToolbarFromNorm(r: NormRect): { left: number; top: number } {
+function clampToolbarFromNorm(r: NormRect): CSSProperties {
   const pad = 8;
-  const barH = 48;
-  const barW = 420;
+  const barH = 44;
   const vw = window.innerWidth;
   const vh = window.innerHeight;
+  const barW = Math.min(500, Math.max(320, vw - pad * 2));
+  // Prefer below selection (WeChat-style); flip above if near bottom.
   let left = r.x * vw;
   let top = (r.y + r.h) * vh + pad;
   if (top + barH > vh - pad) {
@@ -201,31 +412,122 @@ function clampToolbarFromNorm(r: NormRect): { left: number; top: number } {
     left = Math.max(pad, vw - barW - pad);
   }
   if (left < pad) left = pad;
-  return { left, top };
+  return {
+    left,
+    top,
+    maxWidth: `calc(100vw - ${pad * 2}px)`,
+  };
+}
+
+/** Physical pixel size of a normalized rect (WeChat size chip). */
+function physSize(r: NormRect, pw: number, ph: number): { w: number; h: number } {
+  return {
+    w: Math.max(1, Math.round(r.w * Math.max(pw, 1))),
+    h: Math.max(1, Math.round(r.h * Math.max(ph, 1))),
+  };
 }
 
 function physLabel(r: NormRect, pw: number, ph: number): string {
-  const w = Math.max(1, Math.round(r.w * Math.max(pw, 1)));
-  const h = Math.max(1, Math.round(r.h * Math.max(ph, 1)));
+  const { w, h } = physSize(r, pw, ph);
   return `${w} × ${h}`;
+}
+
+/** Cursor absolute physical coords for crosshair chip. */
+function physCursorLabel(
+  cursor: { x: number; y: number },
+  pw: number,
+  ph: number,
+): string {
+  const x = Math.max(0, Math.round(cursor.x * Math.max(pw, 1)));
+  const y = Math.max(0, Math.round(cursor.y * Math.max(ph, 1)));
+  return `${x}, ${y}`;
+}
+
+/**
+ * Size / coordinate chip position: prefer above-left of selection (WeChat),
+ * flip below if near top edge.
+ */
+function sizeChipStyle(r: NormRect): CSSProperties {
+  const nearTop = r.y < 0.04;
+  return {
+    left: `${r.x * 100}%`,
+    top: nearTop
+      ? `calc(${(r.y + r.h) * 100}% + 6px)`
+      : `calc(${r.y * 100}% - 26px)`,
+  };
+}
+
+function pointInNorm(p: { x: number; y: number }, r: NormRect): boolean {
+  // Tiny epsilon so borders still hit at 100% scale.
+  const eps = 0.0005;
+  return (
+    p.x + eps >= r.x &&
+    p.y + eps >= r.y &&
+    p.x - eps <= r.x + r.w &&
+    p.y - eps <= r.y + r.h
+  );
+}
+
+/**
+ * Window under cursor for WeChat-style snap.
+ *
+ * Backend list is Z-order top → bottom, so the first hit is the only window
+ * actually visible at that point. Never skip it in favor of a lower layer.
+ */
+function hitSnapWindow(
+  p: { x: number; y: number },
+  windows: NormRect[],
+): NormRect | null {
+  if (!windows.length) return null;
+  for (const w of windows) {
+    if (w.w > 0 && w.h > 0 && pointInNorm(p, w)) {
+      return w;
+    }
+  }
+  return null;
+}
+
+function sameNorm(a: NormRect | null, b: NormRect | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    Math.abs(a.x - b.x) < 1e-4 &&
+    Math.abs(a.y - b.y) < 1e-4 &&
+    Math.abs(a.w - b.w) < 1e-4 &&
+    Math.abs(a.h - b.h) < 1e-4
+  );
 }
 
 export function ScreenshotOverlay() {
   const [phase, setPhase] = useState<Phase>("select");
   const [dragging, setDragging] = useState(false);
+  /** Committed selection only (adjust/annotate). Never used for free-drag preview. */
   const [rect, setRect] = useState<NormRect | null>(null);
+  /** Free-drag preview only (select phase). Cleared on commit/cancel. */
+  const [draftRect, setDraftRect] = useState<NormRect | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [tempPath, setTempPath] = useState<string | null>(null);
   const [freezePath, setFreezePath] = useState<string | null>(null);
   const [freezeUrl, setFreezeUrl] = useState<string | null>(null);
+  const [freezeLoaded, setFreezeLoaded] = useState(false);
   const [pixelW, setPixelW] = useState(0);
   const [pixelH, setPixelH] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [annotateTool, setAnnotateTool] = useState<AnnotateTool>("rect");
+  const [annotateHistory, setAnnotateHistory] = useState({
+    canUndo: false,
+    canRedo: false,
+  });
   const [selectedMonitor, setSelectedMonitor] = useState(0);
   const [monitorCount, setMonitorCount] = useState(1);
+  /** Top-level windows for hover snap (normalized, Z top → bottom). */
+  const [, setSnapWindows] = useState<NormRect[]>([]);
+  /** Window under cursor while hunting (select phase only). */
+  const [hoverSnap, setHoverSnap] = useState<NormRect | null>(null);
 
   const overlayRef = useRef<HTMLDivElement>(null);
+  const annotateCanvasRef = useRef<AnnotateCanvasHandle>(null);
   const shiftRef = useRef(false);
   const draggingRef = useRef(false);
   const originRef = useRef<{ x: number; y: number } | null>(null);
@@ -243,14 +545,33 @@ export function ScreenshotOverlay() {
   const pointerFrameRef = useRef<number | null>(null);
   const resetVersionRef = useRef(0);
   const captureVersionRef = useRef(0);
-  const finishTimerRef = useRef<number | null>(null);
+  const busyRef = useRef(false);
   const pixelRef = useRef({ w: 0, h: 0 });
+  /** Latest freeze path for same-session re-emit dedupe. */
+  const freezePathRef = useRef<string | null>(null);
+  const snapWindowsRef = useRef<NormRect[]>([]);
+  const hoverSnapRef = useRef<NormRect | null>(null);
+  /** Window under pointer at mousedown. Commit on pointerup unless dragging starts. */
+  const pressSnapRef = useRef<NormRect | null>(null);
+  /** True once movement exceeds DRAG_START_PX — free region, not click-snap. */
+  const freeDragRef = useRef(false);
+  /**
+   * Bumps on pointer-up / beginAdjust / cancel so a late rAF cannot paint a
+   * free-drag stamp *after* we already committed a window selection.
+   */
+  const gestureGenRef = useRef(0);
 
-  const clearFinishTimer = useCallback(() => {
-    if (finishTimerRef.current != null) {
-      window.clearTimeout(finishTimerRef.current);
-      finishTimerRef.current = null;
-    }
+  const updateBusy = useCallback((next: boolean) => {
+    busyRef.current = next;
+    setBusy(next);
+  }, []);
+
+  const onAnnotateHistoryChange = useCallback((canUndo: boolean, canRedo: boolean) => {
+    setAnnotateHistory((previous) =>
+      previous.canUndo === canUndo && previous.canRedo === canRedo
+        ? previous
+        : { canUndo, canRedo },
+    );
   }, []);
 
   const cancelPointerFrame = useCallback(() => {
@@ -261,59 +582,113 @@ export function ScreenshotOverlay() {
     pendingPointerRef.current = null;
   }, []);
 
+  const focusScreenshotOverlay = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      try {
+        overlayRef.current?.focus({ preventScroll: true });
+      } catch {
+        /* */
+      }
+      void getCurrentWindow()
+        .setFocus()
+        .catch((error) =>
+          console.error("[FuGuang/浮光] focus screenshot window failed", error),
+        );
+    });
+  }, []);
+
   const resetSelectionOnly = useCallback(() => {
     captureVersionRef.current += 1;
-    clearFinishTimer();
+    gestureGenRef.current += 1;
     cancelPointerFrame();
     draggingRef.current = false;
+    freeDragRef.current = false;
     originRef.current = null;
     adjustModeRef.current = null;
     adjustStartRef.current = null;
+    hoverSnapRef.current = null;
+    pressSnapRef.current = null;
+    // Allow native hover paint again after reselect (layer may be gone; React hover still works).
+    try {
+      (window as FugangSnapWindow).__fugangSnapLocked = false;
+      document.body.classList.remove("shot-selected");
+    } catch {
+      /* */
+    }
     setPhase("select");
     setDragging(false);
     setRect(null);
+    setDraftRect(null);
     setCursor(null);
+    setHoverSnap(null);
     setTempPath(null);
     setStatus(null);
-    setBusy(false);
-  }, [cancelPointerFrame, clearFinishTimer]);
+    updateBusy(false);
+  }, [cancelPointerFrame, updateBusy]);
 
+  /** Reset selection UI but keep freeze image + snap list (e.g. after reselect). */
   const resetToSelect = useCallback(() => {
     resetVersionRef.current += 1;
     resetSelectionOnly();
+  }, [resetSelectionOnly]);
+
+  /** Full session clear when a new freeze arrives or overlay closes. */
+  const clearFreezeSession = useCallback(() => {
     setFreezePath(null);
+    freezePathRef.current = null;
     setFreezeUrl(null);
+    setFreezeLoaded(false);
     setPixelW(0);
     setPixelH(0);
     pixelRef.current = { w: 0, h: 0 };
-  }, [resetSelectionOnly]);
+    snapWindowsRef.current = [];
+    setSnapWindows([]);
+    hoverSnapRef.current = null;
+    setHoverSnap(null);
+  }, []);
 
   const closeOverlay = useCallback(async () => {
+    const expectedFreezePath = freezePathRef.current;
+    if (!expectedFreezePath) {
+      updateBusy(false);
+      setStatus("截图会话已结束");
+      return;
+    }
     resetVersionRef.current += 1;
     captureVersionRef.current += 1;
-    clearFinishTimer();
     cancelPointerFrame();
     draggingRef.current = false;
     originRef.current = null;
     try {
-      await invoke("cancel_screenshot");
+      await withTimeout(
+        invoke("cancel_screenshot", { freezePath: expectedFreezePath }),
+        "关闭截图",
+      );
+      clearFreezeSession();
     } catch (e) {
       console.error("[FuGuang/浮光] cancel_screenshot failed", e);
+      setStatus(errorMessage(e, "关闭截图失败"));
+      updateBusy(false);
     }
-  }, [cancelPointerFrame, clearFinishTimer]);
+  }, [cancelPointerFrame, clearFreezeSession, updateBusy]);
 
   /** Empty freeze or image load failure: Chinese status then cancel. */
   const failFreeze = useCallback(
     (msg: string) => {
+      const failedFreezePath = freezePathRef.current;
       setStatus(msg);
       setFreezePath(null);
       setFreezeUrl(null);
-      setBusy(false);
+      setFreezeLoaded(false);
+      updateBusy(false);
+      if (!failedFreezePath) return;
       window.setTimeout(() => {
-        void closeOverlay();
+        void invoke("cancel_screenshot", {
+          freezePath: failedFreezePath,
+        }).catch(console.error);
       }, 600);
     },
-    [closeOverlay],
+    [updateBusy],
   );
 
   useEffect(() => {
@@ -325,53 +700,208 @@ export function ScreenshotOverlay() {
     };
   }, []);
 
-  useEffect(
-    () => () => {
-      clearFinishTimer();
-      cancelPointerFrame();
+  useEffect(() => () => cancelPointerFrame(), [cancelPointerFrame]);
+
+  const applySnapList = useCallback((raw: unknown) => {
+    const list = Array.isArray(raw) ? raw : [];
+    const snaps: NormRect[] = [];
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue;
+      const r = item as Record<string, unknown>;
+      const x = Number(r.x ?? r.left ?? 0);
+      const y = Number(r.y ?? r.top ?? 0);
+      const w = Number(r.w ?? r.width ?? 0);
+      const h = Number(r.h ?? r.height ?? 0);
+      if (
+        Number.isFinite(x) &&
+        Number.isFinite(y) &&
+        Number.isFinite(w) &&
+        Number.isFinite(h) &&
+        w > 0.005 &&
+        h > 0.005
+      ) {
+        snaps.push({ x, y, w, h });
+      }
+    }
+    // Only update state if changed — avoids render thrash while polling.
+    const prev = snapWindowsRef.current;
+    const changed =
+      prev.length !== snaps.length ||
+      snaps.some(
+        (s, i) =>
+          !prev[i] ||
+          Math.abs(prev[i]!.x - s.x) > 1e-6 ||
+          Math.abs(prev[i]!.y - s.y) > 1e-6 ||
+          Math.abs(prev[i]!.w - s.w) > 1e-6 ||
+          Math.abs(prev[i]!.h - s.h) > 1e-6,
+      );
+    if (changed) {
+      snapWindowsRef.current = snaps;
+      setSnapWindows(snaps);
+    }
+    return snaps;
+  }, []);
+
+  const applySession = useCallback(
+    (s: ShotSessionDto) => {
+      if (!s.active) {
+        if (freezePathRef.current) {
+          captureVersionRef.current += 1;
+          updateBusy(false);
+          setStatus("截图会话已结束");
+          clearFreezeSession();
+        }
+        return;
+      }
+      const path = (s.freezePath ?? "").trim();
+      if (path) {
+        const sameFreeze = freezePathRef.current === path;
+        if (freezePathRef.current && !sameFreeze) {
+          resetToSelect();
+        }
+        freezePathRef.current = path;
+        setFreezePath(path);
+        if (!sameFreeze) {
+          setFreezeLoaded(false);
+          setFreezeUrl(convertFileSrc(path));
+        }
+      }
+      if (s.pixelWidth > 0 && s.pixelHeight > 0) {
+        setPixelW(s.pixelWidth);
+        setPixelH(s.pixelHeight);
+        pixelRef.current = { w: s.pixelWidth, h: s.pixelHeight };
+      }
+      setSelectedMonitor(s.monitorIndex ?? 0);
+      setMonitorCount(Math.max(1, s.monitorCount ?? 1));
+      // Never stomp adjust/annotate — poll used to force "select" every 200ms
+      // and could leave a ghost free-rect paint race after window snap.
+      setPhase((prev) => (prev === "adjust" || prev === "annotate" ? prev : "select"));
+      const snaps = applySnapList(s.snapWindows ?? []);
+      if (snaps.length > 0) {
+        setStatus((prev) => {
+          if (prev && (prev.startsWith("可吸附") || prev.startsWith("已选中"))) {
+            return prev;
+          }
+          return `可吸附 ${snaps.length} 个窗口 · 移到绿框上单击`;
+        });
+      }
     },
-    [cancelPointerFrame, clearFinishTimer],
+    [applySnapList, clearFreezeSession, resetToSelect, updateBusy],
   );
 
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let cancelled = false;
-    listen<ScreenshotResetPayload>("screenshot-reset", (event) => {
-      if (cancelled) return;
-      const path = event.payload?.freezePath?.trim() || "";
-      const pw = event.payload?.pixelWidth || 0;
-      const ph = event.payload?.pixelHeight || 0;
+  /** Primary sync path: poll Rust session state (survives event races). */
+  const pullSession = useCallback(async () => {
+    try {
+      const s = await invoke<ShotSessionDto>("get_shot_session");
+      applySession(s);
+      // Sidecar fallback if invoke returned empty snaps but freeze path exists.
+      if (
+        (s.snapWindows?.length ?? 0) === 0 &&
+        s.snapJsonPath &&
+        s.active
+      ) {
+        try {
+          const url = convertFileSrc(s.snapJsonPath);
+          const res = await fetch(url);
+          if (res.ok) {
+            const json = (await res.json()) as { windows?: unknown };
+            applySnapList(json.windows ?? []);
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      return s;
+    } catch (e) {
+      console.error("[FuGuang/浮光] get_shot_session failed", e);
+      return null;
+    }
+  }, [applySession, applySnapList]);
 
-      resetToSelect();
-      setSelectedMonitor(event.payload?.monitorIndex ?? 0);
-      setMonitorCount(Math.max(1, event.payload?.monitorCount ?? 1));
+  useEffect(() => {
+    let cancelled = false;
+    const unsubs: Array<() => void> = [];
+
+    const onReset = (payload: ScreenshotResetPayload | undefined) => {
+      if (cancelled) return;
+      const p: ScreenshotResetPayload = payload ?? { monitorIndex: 0 };
+      const path = (p.freezePath ?? "").trim();
+      const pw = p.pixelWidth ?? 0;
+      const ph = p.pixelHeight ?? 0;
+
+      // Same freeze re-emit (e.g. 120ms reinject) must NOT wipe an in-progress
+      // or already-committed selection — that caused ghost free-drag stamps.
+      const sameFreeze = Boolean(path) && path === freezePathRef.current;
+      if (!sameFreeze) {
+        resetToSelect();
+      }
+      applySnapList(p.snapWindows ?? []);
+      setSelectedMonitor(p.monitorIndex ?? 0);
+      setMonitorCount(Math.max(1, p.monitorCount ?? 1));
       if (pw > 0 && ph > 0) {
         setPixelW(pw);
         setPixelH(ph);
         pixelRef.current = { w: pw, h: ph };
       }
       if (!path) {
-        setFreezePath(null);
-        setFreezeUrl(null);
+        const failedFreezePath = freezePathRef.current;
+        clearFreezeSession();
+        freezePathRef.current = null;
         setStatus("冻结画面失败，已取消截图");
+        if (!failedFreezePath) return;
         window.setTimeout(() => {
-          void invoke("cancel_screenshot").catch((e) =>
-            console.error("[FuGuang/浮光] cancel after empty freeze", e),
-          );
+          void invoke("cancel_screenshot", {
+            freezePath: failedFreezePath,
+          }).catch(console.error);
         }, 600);
         return;
       }
       setFreezePath(path);
-      setFreezeUrl(convertFileSrc(path));
-      setPhase("select");
+      freezePathRef.current = path;
+      if (!sameFreeze) {
+        setFreezeLoaded(false);
+        setFreezeUrl(convertFileSrc(path));
+        setPhase("select");
+        updateBusy(false);
+      }
+      // Immediately reconcile with authoritative session state.
+      void pullSession();
+    };
+
+    void listen<ScreenshotResetPayload>("screenshot-reset", (e) => {
+      onReset(e.payload);
     }).then((fn) => {
-      unlisten = fn;
+      if (!cancelled) unsubs.push(fn);
+      else fn();
     });
+
+    try {
+      void getCurrentWindow()
+        .listen<ScreenshotResetPayload>("screenshot-reset", (e) => {
+          onReset(e.payload);
+        })
+        .then((fn) => {
+          if (!cancelled) unsubs.push(fn);
+          else fn();
+        });
+    } catch {
+      /* */
+    }
+
+    // Continuous session poll while this webview is open (every 200ms).
+    // This is the reliable path: events are best-effort only.
+    void pullSession();
+    const poll = window.setInterval(() => {
+      void pullSession();
+    }, 200);
+
+    // Selection is fully owned by React pointer handlers (no native click race).
     return () => {
       cancelled = true;
-      unlisten?.();
+      window.clearInterval(poll);
+      for (const u of unsubs) u();
     };
-  }, [resetToSelect]);
+  }, [applySnapList, clearFreezeSession, pullSession, resetToSelect, updateBusy]);
 
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
@@ -398,121 +928,172 @@ export function ScreenshotOverlay() {
       adjustModeRef.current = null;
       adjustStartRef.current = null;
       setDragging(false);
-      if (phase === "select") setRect(null);
+      if (phase === "select") {
+        setRect(null);
+        setDraftRect(null);
+      }
       setCursor(null);
     };
     window.addEventListener("blur", onBlur);
     return () => window.removeEventListener("blur", onBlur);
   }, [cancelPointerFrame, phase]);
 
-  const scheduleFinish = useCallback(
-    (delay: number) => {
-      clearFinishTimer();
-      const sessionVersion = resetVersionRef.current;
-      finishTimerRef.current = window.setTimeout(() => {
-        finishTimerRef.current = null;
-        if (sessionVersion === resetVersionRef.current) {
-          void invoke("finish_screenshot").catch((e) =>
-            console.error("[FuGuang/浮光] finish_screenshot failed", e),
-          );
-        }
-      }, delay);
-    },
-    [clearFinishTimer],
-  );
+  // Belt: if anything ever puts a micro-rect into state, drop it immediately.
+  useEffect(() => {
+    if (!rect) return;
+    const pw = pixelW > 0 ? pixelW : pixelRef.current.w > 0 ? pixelRef.current.w : 1920;
+    const ph = pixelH > 0 ? pixelH : pixelRef.current.h > 0 ? pixelRef.current.h : 1080;
+    if (!isPaintableRect(rect, pw, ph) || rect.w < 0.02 || rect.h < 0.02) {
+      console.warn("[FuGuang/浮光] purge micro rect from state", rect, { pw, ph });
+      setRect(null);
+      setDraftRect(null);
+      if (phase === "adjust") setPhase("select");
+    }
+  }, [rect, pixelW, pixelH, phase]);
 
-  const cropFromRect = useCallback(async (r: NormRect) => {
+  const cropFromRect = useCallback(async (r: NormRect, expectedFreezePath: string) => {
     const nx = Number(r.x);
     const ny = Number(r.y);
     const nw = Number(r.w);
     const nh = Number(r.h);
+    const pw = pixelRef.current.w > 0 ? pixelRef.current.w : Math.max(window.innerWidth, 1920);
+    const ph = pixelRef.current.h > 0 ? pixelRef.current.h : Math.max(window.innerHeight, 1080);
+    // Never crop a 4×2 stamp even if state was corrupted.
     if (
       !Number.isFinite(nx) ||
       !Number.isFinite(ny) ||
       !Number.isFinite(nw) ||
       !Number.isFinite(nh) ||
-      nw < MIN_NORM ||
-      nh < MIN_NORM
+      nw * pw < MIN_PAINT_PX ||
+      nh * ph < MIN_PAINT_PX ||
+      nw < 0.02 ||
+      nh < 0.02
     ) {
       throw new Error(
-        `选区太小或无效 (${nx.toFixed?.(4) ?? nx}, ${ny.toFixed?.(4) ?? ny}, ${nw.toFixed?.(4) ?? nw}, ${nh.toFixed?.(4) ?? nh})`,
+        `选区太小或无效 (${Math.round(nw * pw)}×${Math.round(nh * ph)} px)`,
       );
     }
-    // Nested object IPC (same pattern as set_binding({ binding }) — bare f64 keys fail InvalidArgs).
-    const rect = { nx, ny, nw, nh };
-    console.info("[FuGuang/浮光] crop rect", rect, {
-      freezePath,
+    // Flat named args for Tauri 2 IPC (matches save_screenshot pattern).
+    console.info("[FuGuang/浮光] crop args", { nx, ny, nw, nh }, {
+      freezePath: expectedFreezePath,
       pixels: pixelRef.current,
     });
-    return invoke<string>("crop_screenshot_region", { rect });
-  }, [freezePath]);
+    return withTimeout(
+      invoke<string>("crop_screenshot_region", {
+        freezePath: expectedFreezePath,
+        nx,
+        ny,
+        nw,
+        nh,
+      }),
+      "裁剪截图",
+    );
+  }, []);
+
+  const finishOperation = useCallback(
+    async (expectedFreezePath: string, operationVersion: number, delay: number) => {
+      await wait(delay);
+      if (
+        operationVersion !== captureVersionRef.current ||
+        freezePathRef.current !== expectedFreezePath
+      ) {
+        return;
+      }
+      await withTimeout(
+        invoke("finish_screenshot", { freezePath: expectedFreezePath }),
+        "关闭截图",
+      );
+      clearFreezeSession();
+    },
+    [clearFreezeSession],
+  );
 
   const onCopy = useCallback(async () => {
-    if (!rect || busy) return;
-    setBusy(true);
+    if (!rect || busyRef.current) return;
+    const expectedFreezePath = freezePathRef.current;
+    if (!expectedFreezePath) {
+      setStatus("冻结画面已失效，请重新截图");
+      return;
+    }
+    updateBusy(true);
     setStatus(null);
     const captureVersion = ++captureVersionRef.current;
     try {
-      const path = tempPath ?? (await cropFromRect(rect));
+      const path = tempPath ?? (await cropFromRect(rect, expectedFreezePath));
       if (captureVersion !== captureVersionRef.current) return;
       setTempPath(path);
-      await invoke("copy_image_file_to_clipboard", { path });
+      await withTimeout(
+        invoke("copy_image_file_to_clipboard", { path }),
+        "复制到剪贴板",
+      );
       if (captureVersion !== captureVersionRef.current) return;
       setStatus("已复制到剪贴板");
-      scheduleFinish(180);
+      await finishOperation(expectedFreezePath, captureVersion, 180);
     } catch (e) {
       if (captureVersion !== captureVersionRef.current) return;
-      const msg =
-        typeof e === "string"
-          ? e
-          : e instanceof Error
-            ? e.message
-            : "复制失败";
-      setStatus(msg);
-      setBusy(false);
+      setStatus(errorMessage(e, "复制失败"));
+    } finally {
+      if (captureVersion === captureVersionRef.current) updateBusy(false);
     }
-  }, [rect, busy, tempPath, cropFromRect, scheduleFinish]);
+  }, [rect, tempPath, cropFromRect, finishOperation, updateBusy]);
 
   const onSave = useCallback(async () => {
-    if (!rect || busy) return;
-    setBusy(true);
+    if (!rect || busyRef.current) return;
+    const expectedFreezePath = freezePathRef.current;
+    if (!expectedFreezePath) {
+      setStatus("冻结画面已失效，请重新截图");
+      return;
+    }
+    updateBusy(true);
     setStatus(null);
     const captureVersion = ++captureVersionRef.current;
     try {
-      const path = tempPath ?? (await cropFromRect(rect));
+      const path = tempPath ?? (await cropFromRect(rect, expectedFreezePath));
       if (captureVersion !== captureVersionRef.current) return;
       setTempPath(path);
-      const dest = await invoke<string>("save_screenshot", {
-        tempPath: path,
-        destDir: null,
-      });
+      const dest = await withTimeout(
+        invoke<string>("save_screenshot", {
+          tempPath: path,
+          destDir: null,
+        }),
+        "保存截图",
+        SAVE_TIMEOUT_MS,
+      );
       if (captureVersion !== captureVersionRef.current) return;
       setStatus(`已保存：${dest}`);
-      scheduleFinish(360);
+      await finishOperation(expectedFreezePath, captureVersion, 360);
     } catch (e) {
       if (captureVersion !== captureVersionRef.current) return;
-      setStatus(typeof e === "string" ? e : "保存失败");
-      setBusy(false);
+      setStatus(errorMessage(e, "保存失败"));
+    } finally {
+      if (captureVersion === captureVersionRef.current) updateBusy(false);
     }
-  }, [rect, busy, tempPath, cropFromRect, scheduleFinish]);
+  }, [rect, tempPath, cropFromRect, finishOperation, updateBusy]);
 
-  const onAnnotate = useCallback(async () => {
-    if (!rect || busy) return;
-    setBusy(true);
+  const onAnnotate = useCallback(async (tool: AnnotateTool = "rect") => {
+    if (!rect || busyRef.current) return;
+    const expectedFreezePath = freezePathRef.current;
+    if (!expectedFreezePath) {
+      setStatus("冻结画面已失效，请重新截图");
+      return;
+    }
+    setAnnotateTool(tool);
+    setAnnotateHistory({ canUndo: false, canRedo: false });
+    updateBusy(true);
     setStatus(null);
     const captureVersion = ++captureVersionRef.current;
     try {
-      const path = tempPath ?? (await cropFromRect(rect));
+      const path = tempPath ?? (await cropFromRect(rect, expectedFreezePath));
       if (captureVersion !== captureVersionRef.current) return;
       setTempPath(path);
       setPhase("annotate");
-      setBusy(false);
     } catch (e) {
       if (captureVersion !== captureVersionRef.current) return;
-      setStatus(typeof e === "string" ? e : "进入标注失败");
-      setBusy(false);
+      setStatus(errorMessage(e, "进入标注失败"));
+    } finally {
+      if (captureVersion === captureVersionRef.current) updateBusy(false);
     }
-  }, [rect, busy, tempPath, cropFromRect]);
+  }, [rect, tempPath, cropFromRect, updateBusy]);
 
   const onReselect = useCallback(() => {
     resetSelectionOnly();
@@ -520,19 +1101,25 @@ export function ScreenshotOverlay() {
 
   const switchMonitor = useCallback(
     async (nextIndex: number) => {
-      if (busy || monitorCount <= 1) return;
+      if (busyRef.current || monitorCount <= 1) return;
       const idx = ((nextIndex % monitorCount) + monitorCount) % monitorCount;
       if (idx === selectedMonitor) return;
-      setBusy(true);
+      updateBusy(true);
       setStatus(null);
       try {
-        await invoke("switch_screenshot_monitor", { monitorIndex: idx });
+        await withTimeout(
+          invoke("switch_screenshot_monitor", { monitorIndex: idx }),
+          "切换显示器",
+        );
+        await pullSession();
+        resetToSelect();
       } catch (e) {
-        setStatus(typeof e === "string" ? e : "切换显示器失败");
-        setBusy(false);
+        setStatus(errorMessage(e, "切换显示器失败"));
+      } finally {
+        updateBusy(false);
       }
     },
-    [busy, monitorCount, selectedMonitor],
+    [monitorCount, selectedMonitor, pullSession, resetToSelect, updateBusy],
   );
 
   useEffect(() => {
@@ -619,18 +1206,25 @@ export function ScreenshotOverlay() {
         void onSave();
         return;
       }
-      if (
-        !ev.ctrlKey &&
-        !ev.metaKey &&
-        !ev.altKey &&
-        (ev.key === "a" || ev.key === "A")
-      ) {
+      if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        const directTool: Record<string, AnnotateTool> = {
+          r: "rect",
+          R: "rect",
+          a: "arrow",
+          A: "arrow",
+          t: "text",
+          T: "text",
+          m: "mosaic",
+          M: "mosaic",
+        };
+        const selectedTool = directTool[ev.key];
+        if (!selectedTool) return;
         ev.preventDefault();
-        void onAnnotate();
+        void onAnnotate(selectedTool);
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [
     closeOverlay,
     phase,
@@ -645,20 +1239,94 @@ export function ScreenshotOverlay() {
     pixelW,
   ]);
 
+  const updateHoverSnap = useCallback((p: { x: number; y: number }) => {
+    const hit = resolveSnapAt(p, snapWindowsRef.current, null);
+    if (!sameNorm(hoverSnapRef.current, hit)) {
+      hoverSnapRef.current = hit;
+      setHoverSnap(hit);
+    }
+  }, []);
+
+  // Global mouse move on the screenshot window — more reliable than pointer events
+  // on a nested overlay that may not receive moves after show().
+  useEffect(() => {
+    const onMove = (ev: MouseEvent) => {
+      if (phase !== "select" || busy) return;
+      if (draggingRef.current || adjustModeRef.current) return;
+      const p = clientToNorm(ev.clientX, ev.clientY, overlayRef.current);
+      setCursor({ x: p.x, y: p.y });
+      updateHoverSnap(p);
+    };
+    window.addEventListener("mousemove", onMove, { passive: true });
+    return () => window.removeEventListener("mousemove", onMove);
+  }, [phase, busy, updateHoverSnap]);
+
   const queuePointerRender = useCallback(
     (clientX: number, clientY: number, square: boolean) => {
+      // Always store latest pointer; rAF only schedules one paint per frame.
       const p = clientToNorm(clientX, clientY, overlayRef.current);
       pendingPointerRef.current = { x: p.x, y: p.y, square };
+      const genAtSchedule = gestureGenRef.current;
+
+      // Update snap highlight immediately (don't wait for rAF) so hover feels live.
+      if (
+        !draggingRef.current &&
+        !adjustModeRef.current &&
+        snapWindowsRef.current.length > 0
+      ) {
+        setCursor({ x: p.x, y: p.y });
+        updateHoverSnap(p);
+      }
+
       if (pointerFrameRef.current != null) return;
       pointerFrameRef.current = window.requestAnimationFrame(() => {
         pointerFrameRef.current = null;
+        // Drop stale paints after click-snap / cancel (kills post-commit 4×2).
+        if (gestureGenRef.current !== genAtSchedule) return;
         const point = pendingPointerRef.current;
         pendingPointerRef.current = null;
         if (!point) return;
 
         const start = originRef.current;
         if (draggingRef.current && start) {
-          setRect(buildNorm(start.x, start.y, point.x, point.y, point.square));
+          if (
+            !freeDragRef.current &&
+            hasDragIntent(start, point, overlayRef.current)
+          ) {
+            freeDragRef.current = true;
+            pressSnapRef.current = null;
+            hoverSnapRef.current = null;
+            setHoverSnap(null);
+            tearDownNativeSnap();
+          }
+          // Keep the pressed window highlighted until movement becomes a real drag.
+          if (pressSnapRef.current && !freeDragRef.current) {
+            setDraftRect(null);
+            return;
+          }
+          if (freeDragRef.current) {
+            const raw = buildNormRaw(
+              start.x,
+              start.y,
+              point.x,
+              point.y,
+              point.square,
+            );
+            const pw =
+              pixelRef.current.w > 0
+                ? pixelRef.current.w
+                : Math.max(window.innerWidth, 1920);
+            const ph =
+              pixelRef.current.h > 0
+                ? pixelRef.current.h
+                : Math.max(window.innerHeight, 1080);
+            // Never paint a micro selection while crossing the drag threshold.
+            setDraftRect(
+              isPaintableRect(raw, pw, ph) ? clampNorm(raw) : null,
+            );
+          } else {
+            setDraftRect(null);
+          }
           return;
         }
 
@@ -691,24 +1359,62 @@ export function ScreenshotOverlay() {
           return;
         }
 
+        // Select phase: crosshair (snap already updated above).
         setCursor({ x: point.x, y: point.y });
+        updateHoverSnap(point);
       });
     },
-    [],
+    [updateHoverSnap],
   );
 
-  const beginAdjust = useCallback((next: NormRect) => {
+  const beginAdjust = useCallback((next: NormRect, reason?: string) => {
+    // Freeze pixels only (stable). Fall back to a sane desktop size — never 1.
+    const pw = pixelRef.current.w > 0 ? pixelRef.current.w : Math.max(window.innerWidth, 1920);
+    const ph = pixelRef.current.h > 0 ? pixelRef.current.h : Math.max(window.innerHeight, 1080);
+
+    gestureGenRef.current += 1;
+    cancelPointerFrame();
+    tearDownNativeSnap();
+    setDraftRect(null);
+    freeDragRef.current = false;
+    draggingRef.current = false;
+    originRef.current = null;
+    pressSnapRef.current = null;
+    setDragging(false);
+
     const clamped = clampNorm(next);
-    if (clamped.w < MIN_NORM || clamped.h < MIN_NORM) {
+    const selectionPx = { w: clamped.w * pw, h: clamped.h * ph };
+    // Hard reject: never put a 4×2 (or any sub-16px) rect into state.
+    if (!isPaintableRect(clamped, pw, ph)) {
+      console.warn("[FuGuang/浮光] reject micro selection", {
+        reason,
+        next,
+        clamped,
+        px: selectionPx,
+      });
       setRect(null);
       setPhase("select");
+      setHoverSnap(null);
+      hoverSnapRef.current = null;
+      setCursor(null);
       return;
     }
+
+    hoverSnapRef.current = null;
+    setHoverSnap(null);
+    setCursor(null);
     setRect(clamped);
     setTempPath(null);
     setPhase("adjust");
-    setCursor(null);
-  }, []);
+    focusScreenshotOverlay();
+    console.info("[FuGuang/浮光] selection committed", {
+      reason,
+      w: Math.round(clamped.w * pw),
+      h: Math.round(clamped.h * ph),
+      norm: clamped,
+    });
+    setStatus(reason === "snap" ? "已选中窗口 · 点「复制」完成" : null);
+  }, [cancelPointerFrame, focusScreenshotOverlay]);
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (phase === "annotate" || busy) return;
@@ -721,14 +1427,29 @@ export function ScreenshotOverlay() {
     if (e.button !== 0) return;
     if (phase === "adjust") return;
 
+    gestureGenRef.current += 1;
     cancelPointerFrame();
     const el = overlayRef.current;
     if (!el) return;
-    el.setPointerCapture(e.pointerId);
+    el.focus({ preventScroll: true });
     const p = clientToNorm(e.clientX, e.clientY, el);
+    // Never carry a previous free-drag draft into a new gesture.
+    setDraftRect(null);
+    setRect(null);
+
+    // Record the pressed window. Pointerup commits it only if this stays a click.
+    const snap = resolveSnapAt(p, snapWindowsRef.current, hoverSnapRef.current);
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      /* */
+    }
     originRef.current = p;
+    freeDragRef.current = false;
     draggingRef.current = true;
-    setRect({ x: p.x, y: p.y, w: 0, h: 0 });
+    pressSnapRef.current = snap;
+    hoverSnapRef.current = snap;
+    setHoverSnap(snap);
     setCursor(null);
     setDragging(true);
     setStatus(null);
@@ -736,11 +1457,14 @@ export function ScreenshotOverlay() {
 
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (phase === "annotate") return;
+    // After snap commit, ignore stray moves that could free-drag-stamp.
+    if (phase === "adjust" && !adjustModeRef.current) return;
     queuePointerRender(e.clientX, e.clientY, shiftRef.current || e.shiftKey);
   };
 
   const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (adjustModeRef.current) {
+      gestureGenRef.current += 1;
       cancelPointerFrame();
       adjustModeRef.current = null;
       adjustStartRef.current = null;
@@ -753,10 +1477,27 @@ export function ScreenshotOverlay() {
       return;
     }
 
+    // Snap already committed on pointerdown — never free-drag on the up event.
+    if (phase === "adjust") {
+      gestureGenRef.current += 1;
+      cancelPointerFrame();
+      draggingRef.current = false;
+      freeDragRef.current = false;
+      pressSnapRef.current = null;
+      originRef.current = null;
+      setDraftRect(null);
+      return;
+    }
+
     if (!draggingRef.current) return;
+    gestureGenRef.current += 1;
     cancelPointerFrame();
     draggingRef.current = false;
     setDragging(false);
+    const wasFreeDrag = freeDragRef.current;
+    const pressedSnap = pressSnapRef.current;
+    freeDragRef.current = false;
+    pressSnapRef.current = null;
     try {
       overlayRef.current?.releasePointerCapture(e.pointerId);
     } catch {
@@ -764,17 +1505,39 @@ export function ScreenshotOverlay() {
     }
     const start = originRef.current;
     originRef.current = null;
+    setDraftRect(null);
     if (!start) return;
 
     const end = clientToNorm(e.clientX, e.clientY, overlayRef.current);
-    const square = shiftRef.current || e.shiftKey;
-    const r = buildNorm(start.x, start.y, end.x, end.y, square);
-    if (r.w < MIN_NORM || r.h < MIN_NORM) {
-      setRect(null);
+
+    // No drag: commit the window that was under the initial press.
+    if (!wasFreeDrag) {
+      const snap =
+        pressedSnap ??
+        resolveSnapAt(end, snapWindowsRef.current, hoverSnapRef.current);
+      if (snap) {
+        beginAdjust(snap, "snap");
+        return;
+      }
       setPhase("select");
+      setRect(null);
+      updateHoverSnap(end);
+      setCursor(end);
       return;
     }
-    beginAdjust(r);
+
+    const square = shiftRef.current || e.shiftKey;
+    const raw = buildNormRaw(start.x, start.y, end.x, end.y, square);
+    const pw = pixelRef.current.w > 0 ? pixelRef.current.w : Math.max(window.innerWidth, 1920);
+    const ph = pixelRef.current.h > 0 ? pixelRef.current.h : Math.max(window.innerHeight, 1080);
+    if (!isPaintableRect(raw, pw, ph)) {
+      setPhase("select");
+      setRect(null);
+      updateHoverSnap(end);
+      setCursor(end);
+      return;
+    }
+    beginAdjust(clampNorm(raw), "free");
   };
 
   const onPointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -785,10 +1548,12 @@ export function ScreenshotOverlay() {
     if (!draggingRef.current) return;
     cancelPointerFrame();
     draggingRef.current = false;
+    freeDragRef.current = false;
+    pressSnapRef.current = null;
     originRef.current = null;
     setDragging(false);
     if (phase === "select") {
-      setRect(null);
+      setDraftRect(null);
       setCursor(null);
     }
     try {
@@ -835,14 +1600,19 @@ export function ScreenshotOverlay() {
 
   const onAnnotateBack = () => {
     setStatus(null);
-    setBusy(false);
+    updateBusy(false);
+    setAnnotateHistory({ canUndo: false, canRedo: false });
     setPhase("adjust");
   };
 
-  const onAnnotateClose = () => {
-    void invoke("finish_screenshot").catch((e) =>
-      console.error("[FuGuang/浮光] finish_screenshot failed", e),
+  const onAnnotateClose = async () => {
+    const expectedFreezePath = freezePathRef.current;
+    if (!expectedFreezePath) throw new Error("截图会话已结束");
+    await withTimeout(
+      invoke("finish_screenshot", { freezePath: expectedFreezePath }),
+      "关闭截图",
     );
+    clearFreezeSession();
   };
 
   const onClose = () => {
@@ -850,68 +1620,153 @@ export function ScreenshotOverlay() {
   };
 
   const onFreezeError = () => {
+    const root = document.getElementById("root");
+    if (root) root.style.visibility = "";
     failFreeze("冻结画面加载失败，已取消截图");
   };
 
-  const sizeLabel =
-    rect && rect.w > 0 && rect.h > 0
-      ? physLabel(rect, pixelW || pixelRef.current.w, pixelH || pixelRef.current.h)
+  const pw = pixelW || pixelRef.current.w;
+  const ph = pixelH || pixelRef.current.h;
+
+  /** Committed selection only if large enough (never 4×2 stamp). */
+  const committedRect =
+    phase === "adjust" && isPaintableRect(rect, pw, ph) ? rect : null;
+
+  /** Free-drag draft only (select); never shares state with committed rect. */
+  const activeDraft =
+    phase === "select" &&
+    dragging &&
+    freeDragRef.current &&
+    !pressSnapRef.current &&
+    isPaintableRect(draftRect, pw, ph)
+      ? draftRect
+      : null;
+
+  const sizeLabel = committedRect
+    ? physLabel(committedRect, pw, ph)
+    : activeDraft
+      ? physLabel(activeDraft, pw, ph)
       : null;
 
   const showFreeze =
-    Boolean(freezeUrl) && (phase === "select" || phase === "adjust");
+    Boolean(freezeUrl) &&
+    (phase === "select" || phase === "adjust" || phase === "annotate");
+  const freezePainted = showFreeze && freezeLoaded;
+  // WeChat: crosshair while hunting for a region (before / between selections).
   const showCrosshair =
-    phase === "select" && cursor && !busy && !draggingRef.current;
-  const activeRect =
-    phase === "select" && dragging && rect
-      ? rect
-      : phase === "adjust"
-        ? rect
-        : null;
+    phase === "select" && Boolean(cursor) && !busy && !draggingRef.current;
+  const isFreeDragging = Boolean(activeDraft);
+  // Full-screen dim only when there is no cutout (hover snap or free-drag rect).
+  const showFullMask =
+    freezePainted &&
+    phase === "select" &&
+    !hoverSnap &&
+    !activeDraft;
+  const cursorLabel =
+    showCrosshair && cursor ? physCursorLabel(cursor, pw, ph) : null;
+  // React hover is a fallback; primary hover paint is native (eval).
+  // Hide React hover while native layer is active to avoid double boxes —
+  // but if native is gone / locked, React still paints.
+  const nativeSnapLive = (() => {
+    try {
+      return (
+        !(window as FugangSnapWindow).__fugangSnapLocked &&
+        Boolean(document.getElementById("fugang-native-snap"))
+      );
+    } catch {
+      return false;
+    }
+  })();
+  const showHoverSnap =
+    phase === "select" &&
+    Boolean(hoverSnap) &&
+    !busy &&
+    !isFreeDragging &&
+    !nativeSnapLive;
 
   return (
     <div
       ref={overlayRef}
+      tabIndex={-1}
       className={`shot-overlay${
         phase === "adjust" || phase === "annotate" ? " shot-overlay--preview" : ""
       }${phase === "annotate" ? " shot-overlay--annotate" : ""}${
-        freezeUrl ? " shot-overlay--freeze" : ""
-      }`}
+        freezePainted ? " shot-overlay--freeze" : ""
+      }${phase === "select" ? " shot-overlay--select" : ""}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
       onPointerLeave={() => {
-        if (!draggingRef.current && !adjustModeRef.current) setCursor(null);
+        if (!draggingRef.current && !adjustModeRef.current) {
+          setCursor(null);
+          hoverSnapRef.current = null;
+          setHoverSnap(null);
+        }
       }}
       onContextMenu={(e) => {
         e.preventDefault();
+        // WeChat: right-click reselects when a region exists; otherwise cancels.
         if (phase === "adjust") onReselect();
         else if (phase === "select") void closeOverlay();
       }}
       onDoubleClick={(e) => {
+        e.preventDefault();
+        // Double-click confirmed region → copy + close.
         if (phase === "adjust" && rect) {
-          e.preventDefault();
           void onCopy();
         }
       }}
     >
+      {/* Full-res freeze stays bright; outside is dimmed by mask/cutout only. */}
       {showFreeze ? (
         <img
-          className={`shot-freeze${phase === "adjust" ? " shot-freeze--dim" : ""}`}
+          className="shot-freeze"
           src={freezeUrl!}
           alt=""
           draggable={false}
+          loading="eager"
+          fetchPriority="high"
           decoding="async"
           onError={onFreezeError}
+          onLoad={() => {
+            setFreezeLoaded(true);
+            const root = document.getElementById("root");
+            if (root) root.style.visibility = "";
+            if (freezePath) {
+              void invoke("mark_screenshot_ready", {
+                freezePath,
+              }).catch((error) =>
+                console.error("[FuGuang/浮光] mark_screenshot_ready failed", error),
+              );
+            }
+            void pullSession();
+          }}
         />
       ) : null}
 
       {phase === "select" || phase === "adjust" ? (
         <>
-          {!freezeUrl ? <div className="shot-mask" aria-hidden /> : null}
-          {freezeUrl && phase === "select" ? (
+          {/* Opaque black before freeze loads (cover-first flash guard). */}
+          {!freezePainted ? <div className="shot-mask" aria-hidden /> : null}
+
+          {/* Pre-select: dim entire freeze. Hover-snap cutout replaces this. */}
+          {showFullMask ? (
             <div className="shot-mask shot-mask--on-freeze" aria-hidden />
+          ) : null}
+
+          {/* WeChat-style: only the single window under the cursor (not all windows). */}
+          {showHoverSnap && hoverSnap ? (
+            <>
+              <div
+                className="shot-rect shot-rect--snap"
+                style={normStyle(hoverSnap)}
+                aria-hidden
+              />
+              <div className="shot-size-chip" style={sizeChipStyle(hoverSnap)}>
+                {physLabel(hoverSnap, pw, ph)} · 单击选取
+              </div>
+            </>
           ) : null}
 
           {showCrosshair && cursor ? (
@@ -924,20 +1779,26 @@ export function ScreenshotOverlay() {
                 className="shot-crosshair shot-crosshair--v"
                 style={{ left: `${cursor.x * 100}%` }}
               />
+              {cursorLabel ? (
+                <div
+                  className="shot-coord-chip"
+                  style={{
+                    left: `calc(${cursor.x * 100}% + 12px)`,
+                    top: `calc(${cursor.y * 100}% + 12px)`,
+                  }}
+                >
+                  {cursorLabel}
+                </div>
+              ) : null}
             </>
           ) : null}
 
-          {phase === "select" && activeRect && activeRect.w > 0 && activeRect.h > 0 ? (
+          {/* Free-dragging a new region: draft only (never committed micro-stamp). */}
+          {activeDraft ? (
             <>
-              <div className="shot-rect" style={normStyle(activeRect)} />
+              <div className="shot-rect shot-rect--drag" style={normStyle(activeDraft)} />
               {sizeLabel ? (
-                <div
-                  className="shot-size-chip"
-                  style={{
-                    left: `${activeRect.x * 100}%`,
-                    top: `calc(${(activeRect.y + activeRect.h) * 100}% + 6px)`,
-                  }}
-                >
+                <div className="shot-size-chip" style={sizeChipStyle(activeDraft)}>
                   {sizeLabel}
                   {shiftRef.current ? (
                     <span className="shot-size-chip__hint">正方形</span>
@@ -947,14 +1808,13 @@ export function ScreenshotOverlay() {
             </>
           ) : null}
 
-          {phase === "select" ? (
+          {phase === "select" && !dragging ? (
             <div className="shot-hint">
-              <span>拖拽选区</span>
-              {sizeLabel ? <span className="shot-hint__size">{sizeLabel}</span> : null}
-              <span className="shot-hint__mode">已冻结画面</span>
+              <span>移到窗口上出绿框 · 单击选中整窗 · 拖拽自选</span>
+              <span className="shot-hint__mode">右键取消 · Esc 退出</span>
               {monitorCount > 1 ? (
                 <span className="shot-hint__mode">
-                  显示器 {selectedMonitor + 1}/{monitorCount}（Tab / [ ] 切换）
+                  屏 {selectedMonitor + 1}/{monitorCount} · Tab 切换
                 </span>
               ) : null}
             </div>
@@ -962,115 +1822,146 @@ export function ScreenshotOverlay() {
 
           {phase === "select" && monitorCount > 1 ? (
             <div
-              className="shot-toolbar shot-toolbar--float"
+              className="shot-monitor-bar"
               style={{ left: 12, top: 12 }}
               onPointerDown={(e) => e.stopPropagation()}
             >
-              <div className="shot-toolbar">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void switchMonitor(selectedMonitor - 1)}
-                >
-                  上一屏
-                </button>
-                <span className="shot-hint__mode">
-                  {selectedMonitor + 1}/{monitorCount}
-                </span>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void switchMonitor(selectedMonitor + 1)}
-                >
-                  下一屏
-                </button>
-              </div>
+              <button
+                type="button"
+                className="shot-monitor-bar__btn"
+                disabled={busy}
+                onClick={() => void switchMonitor(selectedMonitor - 1)}
+                title="上一屏"
+              >
+                ‹
+              </button>
+              <span className="shot-monitor-bar__label">
+                {selectedMonitor + 1}/{monitorCount}
+              </span>
+              <button
+                type="button"
+                className="shot-monitor-bar__btn"
+                disabled={busy}
+                onClick={() => void switchMonitor(selectedMonitor + 1)}
+                title="下一屏"
+              >
+                ›
+              </button>
             </div>
           ) : null}
 
-          {phase === "adjust" && rect ? (
+          {committedRect ? (
             <div className="shot-inline-preview">
+              {/* Cutout selection: bright inside, dim outside via box-shadow. */}
               <div
                 className="shot-rect shot-rect--adjust"
-                style={normStyle(rect)}
+                style={normStyle(committedRect)}
                 onPointerDown={onMovePointerDown}
+                title="拖动移动选区"
               />
               {HANDLES.map((handle) => (
                 <div
                   key={handle}
                   className={`shot-handle shot-handle--${handle}`}
-                  style={handleStyleNorm(rect, handle)}
+                  style={handleStyleNorm(committedRect, handle)}
                   onPointerDown={(e) => onHandlePointerDown(e, handle)}
                 />
               ))}
               {sizeLabel ? (
                 <div
                   className="shot-size-chip shot-size-chip--preview"
-                  style={{
-                    left: `${rect.x * 100}%`,
-                    top: `calc(${rect.y * 100}% - 28px)`,
-                  }}
+                  style={sizeChipStyle(committedRect)}
                 >
                   {sizeLabel}
                 </div>
               ) : null}
+
+              {/* WeChat-style compact toolbar under the selection. */}
               <div
-                className="shot-toolbar shot-toolbar--float"
-                style={clampToolbarFromNorm(rect)}
+                className="shot-toolbar shot-toolbar--wx"
+                style={clampToolbarFromNorm(committedRect)}
                 onPointerDown={(e) => e.stopPropagation()}
               >
-                <div className="shot-toolbar">
+                {DIRECT_ANNOTATE_TOOLS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="shot-tb-btn"
+                    disabled={busy}
+                    title={`${item.label} (${item.shortcut})`}
+                    onClick={() => void onAnnotate(item.id)}
+                  >
+                    <span className="shot-tb-btn__icon" aria-hidden>
+                      {item.icon}
+                    </span>
+                    <span className="shot-tb-btn__label">{item.label}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="shot-tb-btn"
+                  disabled={busy}
+                  title="保存 (Ctrl+S)"
+                  onClick={() => void onSave()}
+                >
+                  <span className="shot-tb-btn__icon" aria-hidden>
+                    ⬇
+                  </span>
+                  <span className="shot-tb-btn__label">保存</span>
+                </button>
+                <button
+                  type="button"
+                  className="shot-tb-btn"
+                  disabled={busy}
+                  title="重选 (右键)"
+                  onClick={onReselect}
+                >
+                  <span className="shot-tb-btn__icon" aria-hidden>
+                    ↺
+                  </span>
+                  <span className="shot-tb-btn__label">重选</span>
+                </button>
+                {monitorCount > 1 ? (
                   <button
                     type="button"
-                    className="shot-toolbar__primary"
+                    className="shot-tb-btn"
                     disabled={busy}
-                    onClick={() => void onCopy()}
+                    title="切换显示器 (Tab)"
+                    onClick={() => void switchMonitor(selectedMonitor + 1)}
                   >
-                    复制
+                    <span className="shot-tb-btn__icon" aria-hidden>
+                      ⧉
+                    </span>
+                    <span className="shot-tb-btn__label">切屏</span>
                   </button>
-                  <button type="button" disabled={busy} onClick={() => void onSave()}>
-                    保存
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void onAnnotate()}
-                  >
-                    标注
-                  </button>
-                  <button type="button" disabled={busy} onClick={onReselect}>
-                    重选
-                  </button>
-                  {monitorCount > 1 ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void switchMonitor(selectedMonitor - 1)}
-                      >
-                        上一屏
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void switchMonitor(selectedMonitor + 1)}
-                      >
-                        下一屏
-                      </button>
-                    </>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="shot-toolbar__close"
-                    disabled={busy}
-                    onClick={onClose}
-                  >
-                    取消
-                  </button>
-                </div>
+                ) : null}
+                <span className="shot-toolbar__sep" aria-hidden />
+                <button
+                  type="button"
+                  className="shot-tb-btn shot-tb-btn--cancel"
+                  disabled={busy}
+                  title="取消 (Esc)"
+                  onClick={onClose}
+                >
+                  <span className="shot-tb-btn__icon" aria-hidden>
+                    ✕
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="shot-tb-btn shot-tb-btn--ok"
+                  disabled={busy}
+                  title="完成并复制 (Enter / 双击)"
+                  onClick={() => void onCopy()}
+                >
+                  <span className="shot-tb-btn__icon" aria-hidden>
+                    ✓
+                  </span>
+                </button>
               </div>
+
               <p className="shot-hint shot-hint--bottom">
-                Enter / Ctrl+C 复制 · Ctrl+S 保存 · A 标注 · Esc 取消
+                双击 / Enter 完成 · 右键重选 · Esc 取消
               </p>
               {status ? (
                 <p className="shot-status shot-status--float">{status}</p>
@@ -1084,13 +1975,111 @@ export function ScreenshotOverlay() {
         </>
       ) : null}
 
-      {phase === "annotate" && tempPath ? (
-        <AnnotateCanvas
-          imagePath={tempPath}
-          onBack={onAnnotateBack}
-          onClose={onAnnotateClose}
-          onStatus={setStatus}
-        />
+      {phase === "annotate" && tempPath && rect ? (
+        <>
+          <div className="shot-inline-annotation" style={normStyle(rect)}>
+            <AnnotateCanvas
+              ref={annotateCanvasRef}
+              imagePath={tempPath}
+              initialTool={annotateTool}
+              activeTool={annotateTool}
+              showToolbar={false}
+              onToolChange={setAnnotateTool}
+              onHistoryChange={onAnnotateHistoryChange}
+              inline
+              onBack={onAnnotateBack}
+              onClose={onAnnotateClose}
+              onStatus={setStatus}
+            />
+          </div>
+
+          <div
+            className="shot-toolbar shot-toolbar--wx"
+            style={clampToolbarFromNorm(rect)}
+            onPointerDown={(event) => event.stopPropagation()}
+            role="toolbar"
+            aria-label="标注工具"
+          >
+            {DIRECT_ANNOTATE_TOOLS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`shot-tb-btn${annotateTool === item.id ? " annotate__tool--active" : ""}`}
+                disabled={busy}
+                title={`${item.label} (${item.shortcut})`}
+                onClick={() => {
+                  setAnnotateTool(item.id);
+                  annotateCanvasRef.current?.setTool(item.id);
+                }}
+              >
+                <span className="shot-tb-btn__icon" aria-hidden>
+                  {item.icon}
+                </span>
+                <span className="shot-tb-btn__label">{item.label}</span>
+              </button>
+            ))}
+            <button
+              type="button"
+              className="shot-tb-btn"
+              disabled={busy || !annotateHistory.canUndo}
+              title="撤销 (Ctrl+Z)"
+              onClick={() => annotateCanvasRef.current?.undo()}
+            >
+              <span className="shot-tb-btn__icon" aria-hidden>↶</span>
+              <span className="shot-tb-btn__label">撤销</span>
+            </button>
+            <button
+              type="button"
+              className="shot-tb-btn"
+              disabled={busy || !annotateHistory.canRedo}
+              title="重做 (Ctrl+Y / Ctrl+Shift+Z)"
+              onClick={() => annotateCanvasRef.current?.redo()}
+            >
+              <span className="shot-tb-btn__icon" aria-hidden>↷</span>
+              <span className="shot-tb-btn__label">重做</span>
+            </button>
+            <span className="shot-toolbar__sep" aria-hidden />
+            <button
+              type="button"
+              className="shot-tb-btn"
+              disabled={busy}
+              title="保存 (Ctrl+S)"
+              onClick={() => annotateCanvasRef.current?.save()}
+            >
+              <span className="shot-tb-btn__icon" aria-hidden>▣</span>
+              <span className="shot-tb-btn__label">保存</span>
+            </button>
+            <button
+              type="button"
+              className="shot-tb-btn"
+              disabled={busy}
+              title="返回选区"
+              onClick={onAnnotateBack}
+            >
+              <span className="shot-tb-btn__icon" aria-hidden>←</span>
+              <span className="shot-tb-btn__label">返回</span>
+            </button>
+            <span className="shot-toolbar__sep" aria-hidden />
+            <button
+              type="button"
+              className="shot-tb-btn shot-tb-btn--cancel"
+              disabled={busy}
+              title="取消 (Esc)"
+              onClick={onClose}
+            >
+              <span className="shot-tb-btn__icon" aria-hidden>×</span>
+            </button>
+            <button
+              type="button"
+              className="shot-tb-btn shot-tb-btn--ok"
+              disabled={busy}
+              title="完成并复制 (Enter / 双击)"
+              onClick={() => annotateCanvasRef.current?.copy()}
+            >
+              <span className="shot-tb-btn__icon" aria-hidden>✓</span>
+            </button>
+          </div>
+        </>
       ) : null}
 
       {busy && phase !== "annotate" ? (

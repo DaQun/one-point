@@ -60,9 +60,7 @@ fn paste_to_previous_app_win(our_hwnd: Option<isize>) -> PasteResult {
     unsafe {
         let fg = GetForegroundWindow();
         if !fg.is_null() {
-            let is_ours = our_hwnd
-                .map(|h| fg == h as HWND)
-                .unwrap_or(false);
+            let is_ours = our_hwnd.map(|h| fg == h as HWND).unwrap_or(false);
             if !is_ours {
                 target = fg as isize;
             }

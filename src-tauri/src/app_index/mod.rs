@@ -1,5 +1,6 @@
 //! Start Menu application index: scan, cache, and filter.
 
+pub mod icon;
 pub mod scan;
 
 use std::fs;
@@ -25,11 +26,17 @@ fn cache_path() -> std::path::PathBuf {
 }
 
 /// Case-insensitive substring match on name, path, and keywords.
-/// Empty / whitespace query returns the first 10 entries (browse list).
+/// Empty / whitespace query returns the first `limit` entries (browse list).
 pub fn filter_apps(apps: &[AppEntry], query: &str) -> Vec<AppEntry> {
+    filter_apps_limit(apps, query, 10)
+}
+
+/// Same as [`filter_apps`], with an explicit result limit.
+pub fn filter_apps_limit(apps: &[AppEntry], query: &str, limit: usize) -> Vec<AppEntry> {
+    let limit = limit.clamp(1, 100);
     let q = query.trim().to_lowercase();
     if q.is_empty() {
-        return apps.iter().take(10).cloned().collect();
+        return apps.iter().take(limit).cloned().collect();
     }
     apps.iter()
         .filter(|a| {
@@ -37,7 +44,7 @@ pub fn filter_apps(apps: &[AppEntry], query: &str) -> Vec<AppEntry> {
                 || a.path.to_lowercase().contains(&q)
                 || a.keywords.to_lowercase().contains(&q)
         })
-        .take(10)
+        .take(limit)
         .cloned()
         .collect()
 }

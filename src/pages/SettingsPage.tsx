@@ -399,7 +399,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         <fieldset className="settings-section" disabled={busy}>
           <legend>热键</legend>
           <div className="settings-field">
-            <label>唤起面板</label>
+            <label>唤起 / 隐藏面板</label>
             <button
               type="button"
               className={`hotkey-capture${capturing === "summon" ? " is-listening" : ""}`}

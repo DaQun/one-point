@@ -5,6 +5,46 @@
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>浮光</title>
+    <!-- Instant black base so the screenshot webview never flashes default white
+         (white body was visible in freeze BitBlt when hide timing slipped).
+         App.css later applies light --bg on main; screenshot window forces
+         .shot-root before React so light theme never paints a white flash. -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #000;
+      }
+      html.shot-root,
+      html.shot-root body,
+      html.shot-root #root {
+        background: #000 !important;
+        color: #fff;
+      }
+    </style>
+    <script>
+      (function () {
+        try {
+          var meta = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.metadata;
+          var label =
+            (meta && meta.currentWindow && meta.currentWindow.label) ||
+            (meta && meta.currentWebview && meta.currentWebview.label) ||
+            "";
+          if (label === "screenshot") {
+            document.documentElement.classList.add("shot-root");
+            document.documentElement.style.background = "#000";
+            document.addEventListener("DOMContentLoaded", function () {
+              document.body.classList.add("shot-root");
+              document.body.style.background = "#000";
+              var root = document.getElementById("root");
+              if (root) root.style.background = "#000";
+            });
+          }
+        } catch (_) {
+          /* non-tauri / early boot */
+        }
+      })();
+    </script>
   </head>
 
   <body>

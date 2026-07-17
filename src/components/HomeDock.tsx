@@ -1,7 +1,9 @@
 /**
  * KeyFlow-style bottom dock: recent / favorites / quick actions.
- * Non-implemented items are placeholders.
  */
+
+import { invoke } from "@tauri-apps/api/core";
+import type { ActionId } from "../lib/types";
 
 export interface HomeDockProps {
   onOpenSearch?: () => void;
@@ -9,16 +11,24 @@ export interface HomeDockProps {
   onOpenClipboard?: () => void;
   onOpenScreenshot?: () => void;
   onPlaceholder?: (name: string) => void;
+  onError?: (message: string) => void;
 }
 
 export function HomeDock({
   onOpenSearch,
   onOpenSettings,
-  onOpenClipboard,
   onOpenScreenshot,
   onPlaceholder,
+  onError,
 }: HomeDockProps) {
   const stub = (name: string) => () => onPlaceholder?.(name);
+
+  const runAction = (action: ActionId) => {
+    void invoke("execute_action", { action }).catch((e) => {
+      const msg = e instanceof Error ? e.message : String(e);
+      onError?.(msg);
+    });
+  };
 
   return (
     <div className="kf-dock">
@@ -35,7 +45,7 @@ export function HomeDock({
               <span className="kf-dock__icon kf-dock__icon--code">◇</span>
               <span className="kf-dock__text">
                 <span className="kf-dock__title">Visual Studio Code</span>
-                <span className="kf-dock__meta">刚刚 · 占位</span>
+                <span className="kf-dock__meta">刚刚</span>
               </span>
             </button>
           </li>
@@ -44,7 +54,7 @@ export function HomeDock({
               <span className="kf-dock__icon kf-dock__icon--doc">📄</span>
               <span className="kf-dock__text">
                 <span className="kf-dock__title">项目计划表.xlsx</span>
-                <span className="kf-dock__meta">2 分钟前 · 占位</span>
+                <span className="kf-dock__meta">2 分钟前</span>
               </span>
             </button>
           </li>
@@ -53,7 +63,25 @@ export function HomeDock({
               <span className="kf-dock__icon kf-dock__icon--fig">✦</span>
               <span className="kf-dock__text">
                 <span className="kf-dock__title">设计稿.fig</span>
-                <span className="kf-dock__meta">10 分钟前 · 占位</span>
+                <span className="kf-dock__meta">10 分钟前</span>
+              </span>
+            </button>
+          </li>
+          <li>
+            <button type="button" className="kf-dock__row" onClick={stub("最近 · README")}>
+              <span className="kf-dock__icon kf-dock__icon--doc">📄</span>
+              <span className="kf-dock__text">
+                <span className="kf-dock__title">README.md</span>
+                <span className="kf-dock__meta">1 小时前</span>
+              </span>
+            </button>
+          </li>
+          <li>
+            <button type="button" className="kf-dock__row" onClick={stub("最近 · 会议")}>
+              <span className="kf-dock__icon kf-dock__icon--doc">📄</span>
+              <span className="kf-dock__text">
+                <span className="kf-dock__title">会议记录.docx</span>
+                <span className="kf-dock__meta">今天 09:30</span>
               </span>
             </button>
           </li>
@@ -70,23 +98,31 @@ export function HomeDock({
         <div className="kf-dock__tiles">
           <button type="button" className="kf-tile" onClick={stub("收藏 · 项目文件夹")}>
             <span className="kf-tile__icon">📁</span>
-            <span className="kf-tile__title">项目文件夹</span>
-            <span className="kf-tile__sub">D:\Projects · 占位</span>
+            <span className="kf-tile__body">
+              <span className="kf-tile__title">项目文件夹</span>
+              <span className="kf-tile__sub">D:\Projects</span>
+            </span>
           </button>
           <button type="button" className="kf-tile" onClick={stub("收藏 · 图片")}>
             <span className="kf-tile__icon">🖼</span>
-            <span className="kf-tile__title">图片素材</span>
-            <span className="kf-tile__sub">D:\Assets · 占位</span>
+            <span className="kf-tile__body">
+              <span className="kf-tile__title">图片素材</span>
+              <span className="kf-tile__sub">D:\Assets\Images</span>
+            </span>
           </button>
           <button type="button" className="kf-tile" onClick={stub("收藏 · 文档")}>
             <span className="kf-tile__icon">📝</span>
-            <span className="kf-tile__title">工作文档</span>
-            <span className="kf-tile__sub">D:\Work\Docs · 占位</span>
+            <span className="kf-tile__body">
+              <span className="kf-tile__title">工作文档</span>
+              <span className="kf-tile__sub">D:\Work\Docs</span>
+            </span>
           </button>
           <button type="button" className="kf-tile" onClick={stub("收藏 · 备份")}>
             <span className="kf-tile__icon">💾</span>
-            <span className="kf-tile__title">备份文件</span>
-            <span className="kf-tile__sub">D:\Backup · 占位</span>
+            <span className="kf-tile__body">
+              <span className="kf-tile__title">备份文件</span>
+              <span className="kf-tile__sub">D:\Backup</span>
+            </span>
           </button>
         </div>
       </section>
@@ -105,41 +141,43 @@ export function HomeDock({
             onClick={() => onOpenScreenshot?.()}
           >
             <span className="kf-tile__icon">📷</span>
-            <span className="kf-tile__title">截图</span>
-            <span className="kf-tile__sub">浮光截图</span>
-          </button>
-          <button type="button" className="kf-tile kf-tile--action" onClick={stub("录屏")}>
-            <span className="kf-tile__icon">⏺</span>
-            <span className="kf-tile__title">录屏</span>
-            <span className="kf-tile__sub">即将推出</span>
+            <span className="kf-tile__body">
+              <span className="kf-tile__title">截图</span>
+              <span className="kf-tile__sub">区域截图</span>
+            </span>
           </button>
           <button
             type="button"
             className="kf-tile kf-tile--action"
-            onClick={() => onOpenClipboard?.()}
+            onClick={() => runAction("settings_network")}
           >
-            <span className="kf-tile__icon">📋</span>
-            <span className="kf-tile__title">剪贴板</span>
-            <span className="kf-tile__sub">历史记录</span>
-          </button>
-          <button type="button" className="kf-tile kf-tile--action" onClick={stub("OCR")}>
-            <span className="kf-tile__icon">🔍</span>
-            <span className="kf-tile__title">OCR 识别</span>
-            <span className="kf-tile__sub">即将推出</span>
-          </button>
-          <button type="button" className="kf-tile kf-tile--action" onClick={stub("AI 助手")}>
-            <span className="kf-tile__icon">✨</span>
-            <span className="kf-tile__title">AI 助手</span>
-            <span className="kf-tile__sub">即将推出</span>
+            <span className="kf-tile__icon">🌐</span>
+            <span className="kf-tile__body">
+              <span className="kf-tile__title">网络设置</span>
+              <span className="kf-tile__sub">网络和 Internet</span>
+            </span>
           </button>
           <button
             type="button"
             className="kf-tile kf-tile--action"
-            onClick={() => onOpenSettings?.()}
+            onClick={() => runAction("settings_bluetooth")}
           >
-            <span className="kf-tile__icon">⚙</span>
-            <span className="kf-tile__title">设置</span>
-            <span className="kf-tile__sub">热键与配置</span>
+            <span className="kf-tile__icon">🅱</span>
+            <span className="kf-tile__body">
+              <span className="kf-tile__title">蓝牙</span>
+              <span className="kf-tile__sub">蓝牙和其他设备</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="kf-tile kf-tile--action"
+            onClick={() => runAction("task_manager")}
+          >
+            <span className="kf-tile__icon">📊</span>
+            <span className="kf-tile__body">
+              <span className="kf-tile__title">任务管理器</span>
+              <span className="kf-tile__sub">Ctrl + Shift + Esc</span>
+            </span>
           </button>
         </div>
       </section>

@@ -5,6 +5,8 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
@@ -60,7 +62,9 @@ pub fn install_main_close_to_hide(app: &AppHandle) {
     main.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
+            let _ = window.set_always_on_top(false);
             let _ = window.hide();
+            PANEL_OPEN.store(false, Ordering::SeqCst);
             debug_log("main CloseRequested → hide (not destroy)");
         }
     });
@@ -92,13 +96,31 @@ fn ensure_main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     w.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
+            let _ = window.set_always_on_top(false);
             let _ = window.hide();
+            PANEL_OPEN.store(false, Ordering::SeqCst);
             debug_log("recreated main CloseRequested → hide");
         }
     });
 
     debug_log("main window recreated");
     Ok(w)
+}
+
+/// Intended panel visibility (source of truth for toggle, avoids focus races).
+static PANEL_OPEN: AtomicBool = AtomicBool::new(false);
+/// Last summon-toggle time (ms since epoch) for debounce.
+static LAST_TOGGLE_MS: AtomicU64 = AtomicU64::new(0);
+/// Re-entrancy guard: only one show/hide transition at a time.
+static PANEL_BUSY: AtomicBool = AtomicBool::new(false);
+
+const TOGGLE_DEBOUNCE_MS: u64 = 280;
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// Show main window, focus, and navigate frontend to panel view.
@@ -119,12 +141,7 @@ pub fn show_panel(app: &AppHandle) {
 /// Whether the main panel should stay above other windows while visible.
 pub fn panel_always_on_top(app: &AppHandle) -> bool {
     app.try_state::<AppState>()
-        .and_then(|s| {
-            s.config
-                .lock()
-                .ok()
-                .map(|c| c.settings.panel_always_on_top)
-        })
+        .and_then(|s| s.config.lock().ok().map(|c| c.settings.panel_always_on_top))
         .unwrap_or(true)
 }
 
@@ -137,7 +154,51 @@ pub fn apply_panel_always_on_top(app: &AppHandle) {
     }
 }
 
+/// Place the panel centered on the primary monitor (stable multi-monitor UX).
+/// Prefer primary so the window does not open on a secondary display the user
+/// is not looking at (common with dual monitors + cursor on the other screen).
+fn place_panel_on_active_monitor(app: &AppHandle, w: &WebviewWindow) {
+    let monitor = match app.primary_monitor() {
+        Ok(Some(m)) => m,
+        _ => match app.available_monitors() {
+            Ok(mut m) if !m.is_empty() => m.remove(0),
+            _ => {
+                let _ = w.center();
+                return;
+            }
+        },
+    };
+
+    let mon_pos = monitor.position();
+    let mon_size = monitor.size();
+    let scale = monitor.scale_factor();
+    // Keep a stable logical size (~1280×900), convert to physical for this monitor.
+    let target_w =
+        ((1280.0 * scale).round() as u32).min(mon_size.width.saturating_sub(40).max(800));
+    let target_h =
+        ((900.0 * scale).round() as u32).min(mon_size.height.saturating_sub(40).max(600));
+    let x = mon_pos.x + (mon_size.width as i32 - target_w as i32).max(0) / 2;
+    let y = mon_pos.y + (mon_size.height as i32 - target_h as i32).max(0) / 2;
+
+    let _ = w.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+        target_w, target_h,
+    )));
+    let _ = w.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+        x, y,
+    )));
+    debug_log(&format!(
+        "place_panel PRIMARY monitor=({},{}) size={}x{} scale={scale} → window@({},{}) {}x{}",
+        mon_pos.x, mon_pos.y, mon_size.width, mon_size.height, x, y, target_w, target_h
+    ));
+}
+
 fn show_panel_impl(app: &AppHandle) {
+    if PANEL_BUSY.swap(true, Ordering::SeqCst) {
+        debug_log("show_panel_impl skipped (busy)");
+        return;
+    }
+    let _guard = PanelBusyGuard;
+
     let labels: Vec<String> = app.webview_windows().keys().cloned().collect();
     debug_log(&format!("webview labels: {labels:?}"));
 
@@ -153,6 +214,11 @@ fn show_panel_impl(app: &AppHandle) {
 
     let always = panel_always_on_top(app);
     let _ = w.unminimize();
+    // Only re-place if not already visible (avoids resize thrash on rapid toggles).
+    let already_visible = w.is_visible().ok().unwrap_or(false);
+    if !already_visible {
+        place_panel_on_active_monitor(app, &w);
+    }
     if let Err(e) = w.show() {
         debug_log(&format!("window.show error: {e}"));
     }
@@ -168,7 +234,18 @@ fn show_panel_impl(app: &AppHandle) {
     if let Err(e) = app.emit("navigate", serde_json::json!({ "view": "panel" })) {
         debug_log(&format!("emit navigate error: {e}"));
     }
+    PANEL_OPEN.store(true, Ordering::SeqCst);
+    // Debounce any immediate re-toggle (e.g. Alt+Space still held / double-fire on show).
+    LAST_TOGGLE_MS.store(now_ms(), Ordering::SeqCst);
     debug_log("show_panel_impl done");
+}
+
+/// RAII clear for PANEL_BUSY.
+struct PanelBusyGuard;
+impl Drop for PanelBusyGuard {
+    fn drop(&mut self) {
+        PANEL_BUSY.store(false, Ordering::SeqCst);
+    }
 }
 
 #[cfg(windows)]
@@ -186,6 +263,9 @@ fn force_foreground_windows(w: &WebviewWindow, always_on_top: bool) {
         return;
     };
     let hwnd = hwnd_raw.0 as HWND;
+    if hwnd.is_null() {
+        return;
+    }
     let z = if always_on_top {
         HWND_TOPMOST
     } else {
@@ -194,17 +274,31 @@ fn force_foreground_windows(w: &WebviewWindow, always_on_top: bool) {
 
     unsafe {
         let fg = GetForegroundWindow();
+        // Already foreground — skip AttachThreadInput (avoids nested attach crashes).
+        if fg == hwnd {
+            ShowWindow(hwnd, SW_SHOW);
+            SetWindowPos(
+                hwnd,
+                z,
+                0,
+                0,
+                0,
+                0,
+                SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE,
+            );
+            return;
+        }
+
         let mut fg_pid: u32 = 0;
         let fg_tid = GetWindowThreadProcessId(fg, &mut fg_pid);
         let cur_tid = GetCurrentThreadId();
-        let attached = fg_tid != 0 && fg_tid != cur_tid;
+        let attached = !fg.is_null() && fg_tid != 0 && fg_tid != cur_tid;
         if attached {
-            AttachThreadInput(fg_tid, cur_tid, 1);
+            let _ = AttachThreadInput(fg_tid, cur_tid, 1);
         }
 
         ShowWindow(hwnd, SW_RESTORE);
         ShowWindow(hwnd, SW_SHOW);
-        // Keep size/position; only adjust Z-order and visibility.
         SetWindowPos(
             hwnd,
             z,
@@ -220,17 +314,86 @@ fn force_foreground_windows(w: &WebviewWindow, always_on_top: bool) {
             "force_foreground hwnd={hwnd:?} always_on_top={always_on_top} SetForegroundWindow={ok}"
         ));
 
+        // Always detach if we attached — leaving threads attached can hang/crash.
         if attached {
-            AttachThreadInput(fg_tid, cur_tid, 0);
+            let _ = AttachThreadInput(fg_tid, cur_tid, 0);
         }
     }
 }
 
 /// Hide main launcher panel.
 pub fn hide_panel(app: &AppHandle) {
+    let app_clone = app.clone();
+    if let Err(e) = app.run_on_main_thread(move || {
+        hide_panel_impl(&app_clone);
+    }) {
+        debug_log(&format!(
+            "hide_panel run_on_main_thread failed ({e}), calling impl directly"
+        ));
+        hide_panel_impl(app);
+    }
+}
+
+/// Mark the launcher as closed without hiding (caller already hid `main`, e.g. screenshot cover).
+pub fn mark_panel_closed() {
+    PANEL_OPEN.store(false, Ordering::SeqCst);
+    LAST_TOGGLE_MS.store(now_ms(), Ordering::SeqCst);
+}
+
+/// Mark the launcher as open without showing (caller already showed `main`).
+pub fn mark_panel_open() {
+    PANEL_OPEN.store(true, Ordering::SeqCst);
+    LAST_TOGGLE_MS.store(now_ms(), Ordering::SeqCst);
+}
+
+fn hide_panel_impl(app: &AppHandle) {
+    if PANEL_BUSY.swap(true, Ordering::SeqCst) {
+        debug_log("hide_panel_impl skipped (busy)");
+        return;
+    }
+    let _guard = PanelBusyGuard;
+
     if let Some(w) = main_window(app) {
         let _ = w.set_always_on_top(false);
         let _ = w.hide();
+    }
+    mark_panel_closed();
+    debug_log("hide_panel_impl done");
+}
+
+/// Whether the panel should be treated as open for toggle purposes.
+fn is_panel_open(app: &AppHandle) -> bool {
+    if PANEL_OPEN.load(Ordering::SeqCst) {
+        return true;
+    }
+    // Fallback: actual window state (e.g. after process state desync).
+    main_window(app)
+        .map(|w| w.is_visible().ok().unwrap_or(false) && !w.is_minimized().ok().unwrap_or(false))
+        .unwrap_or(false)
+}
+
+/// Toggle launcher panel: hide if open, otherwise show.
+/// Debounced + serialized to prevent crash from rapid Alt+Space spam.
+pub fn toggle_panel(app: &AppHandle) {
+    let now = now_ms();
+    let last = LAST_TOGGLE_MS.load(Ordering::SeqCst);
+    if now.saturating_sub(last) < TOGGLE_DEBOUNCE_MS {
+        debug_log("toggle_panel debounced");
+        return;
+    }
+    LAST_TOGGLE_MS.store(now, Ordering::SeqCst);
+
+    if PANEL_BUSY.load(Ordering::SeqCst) {
+        debug_log("toggle_panel skipped (busy)");
+        return;
+    }
+
+    if is_panel_open(app) {
+        debug_log("toggle_panel → hide");
+        hide_panel(app);
+    } else {
+        debug_log("toggle_panel → show");
+        show_panel(app);
     }
 }
 
@@ -313,7 +476,7 @@ impl HotkeyManager {
     }
 }
 
-/// Plugin press handler: summon → panel; direct key → execute binding.
+/// Plugin press handler: summon → toggle panel; direct key → execute binding.
 pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut) {
     let config = match app.try_state::<AppState>() {
         Some(state) => match state.config.lock() {
@@ -325,7 +488,7 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut) {
 
     if let Ok((m, c)) = parse_hotkey(&config.hotkeys.summon) {
         if shortcut.matches(&m, c) {
-            show_panel(app);
+            toggle_panel(app);
             return;
         }
     }
@@ -339,8 +502,13 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut) {
             continue;
         }
 
+        // Only in-app UI actions (clipboard / draft) need the main window shown first.
+        // Screenshot has its own overlay; system shortcuts hide the panel after open.
         if binding.binding_type == BindingType::Action
-            && !matches!(binding.action, Some(ActionId::Screenshot))
+            && matches!(
+                binding.action,
+                Some(ActionId::Clipboard) | Some(ActionId::Draft)
+            )
         {
             show_main(app);
         }

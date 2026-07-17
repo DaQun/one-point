@@ -55,8 +55,7 @@ fn save_draft_inner(cells: Vec<String>) -> Result<(), String> {
     let dir = config_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("创建草稿目录失败: {e}"))?;
     let data = DraftData { cells };
-    let json =
-        serde_json::to_string_pretty(&data).map_err(|e| format!("序列化草稿失败: {e}"))?;
+    let json = serde_json::to_string_pretty(&data).map_err(|e| format!("序列化草稿失败: {e}"))?;
     fs::write(draft_path(), json).map_err(|e| format!("写入草稿失败: {e}"))
 }
 

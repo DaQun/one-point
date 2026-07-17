@@ -103,7 +103,9 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
 }
 
 fn load_tray_icon(_app: &AppHandle) -> Result<Image<'static>, String> {
-    const ICON_PNG: &[u8] = include_bytes!("../../icons/32x32.png");
+    // Use a solid high-contrast tray icon (old 32x32.png is mostly transparent
+    // and effectively invisible on light Windows taskbars).
+    const ICON_PNG: &[u8] = include_bytes!("../../icons/tray-32.png");
     Image::from_bytes(ICON_PNG).map_err(|e| format!("解析内置托盘图标失败: {e}"))
 }
 

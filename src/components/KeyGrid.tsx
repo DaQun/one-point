@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { actionGlyph } from "../lib/actions";
+import { loadAppIconSrc } from "../lib/appIcons";
 import { KEYBOARD_ROWS, isBindableKey } from "../lib/keys";
 import type { Binding } from "../lib/types";
 import { KeyCell } from "./KeyCell";
@@ -16,6 +18,37 @@ interface MenuState {
   keyId: string;
   x: number;
   y: number;
+}
+
+interface PendingSwap {
+  from: string;
+  to: string;
+  sourceName: string;
+  targetName?: string;
+}
+
+interface DragPreview {
+  keyId: string;
+  title: string;
+  x: number;
+  y: number;
+  iconSrc: string | null;
+  glyph: string;
+}
+
+function bindingDragGlyph(binding: Binding): string {
+  switch (binding.type) {
+    case "app":
+      return (binding.title || "App").trim().charAt(0).toUpperCase() || "A";
+    case "folder":
+      return "📁";
+    case "url":
+      return "🌐";
+    case "action":
+      return actionGlyph(binding.action);
+    default:
+      return "·";
+  }
 }
 
 export function KeyGrid({
@@ -35,7 +68,14 @@ export function KeyGrid({
 
   const [dragFrom, setDragFrom] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [dragPreview, setDragPreview] = useState<DragPreview | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [pendingSwap, setPendingSwap] = useState<PendingSwap | null>(null);
+  const [swapping, setSwapping] = useState(false);
+  const [swapError, setSwapError] = useState<string | null>(null);
+  const suppressNextActivate = useRef(false);
+  /** Allows Esc / cleanup to cancel an in-flight pointer drag. */
+  const clearDragRef = useRef<(() => void) | null>(null);
 
   const closeMenu = useCallback(() => setMenu(null), []);
 
@@ -55,9 +95,13 @@ export function KeyGrid({
 
   const handleActivate = useCallback(
     async (keyId: string) => {
+      if (suppressNextActivate.current) {
+        suppressNextActivate.current = false;
+        return;
+      }
       closeMenu();
       if (!isBindableKey(keyId)) {
-        onError?.("此键位暂为占位，后续版本可绑定");
+        onError?.("此键位不可绑定");
         return;
       }
       const binding = resolve(keyId);
@@ -88,18 +132,166 @@ export function KeyGrid({
   );
 
   const handleSwap = useCallback(
-    async (from: string, to: string) => {
+    (from: string, to: string) => {
       if (from.toUpperCase() === to.toUpperCase()) return;
       if (!isBindableKey(from) || !isBindableKey(to)) return;
-      try {
-        await invoke("swap_bindings", { keyA: from, keyB: to });
-        await onRefresh();
-      } catch (e) {
-        report(e, "交换绑定失败");
-      }
+
+      const source = resolve(from);
+      if (!source) return;
+      const target = resolve(to);
+      setSwapError(null);
+      setPendingSwap({
+        from,
+        to,
+        sourceName: source.title || from.toUpperCase(),
+        targetName: target?.title || undefined,
+      });
     },
-    [onRefresh, report],
+    [resolve],
   );
+
+  const confirmSwap = useCallback(async () => {
+    if (!pendingSwap || swapping) return;
+    setSwapping(true);
+    setSwapError(null);
+    try {
+      await invoke("swap_bindings", { keyA: pendingSwap.from, keyB: pendingSwap.to });
+      await onRefresh();
+      setPendingSwap(null);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : typeof e === "string" ? e : "交换绑定失败";
+      setSwapError(message);
+      report(e, "交换绑定失败");
+    } finally {
+      setSwapping(false);
+    }
+  }, [onRefresh, pendingSwap, report, swapping]);
+
+  const cancelSwap = useCallback(() => {
+    if (swapping) return;
+    setPendingSwap(null);
+    setSwapError(null);
+  }, [swapping]);
+
+  const handlePointerDragStart = useCallback(
+    (keyId: string, event: PointerEvent<HTMLButtonElement>) => {
+      if (event.button !== 0 || !resolve(keyId)) return;
+
+      const source = resolve(keyId);
+      if (!source) return;
+
+      const pointerId = event.pointerId;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let dragging = false;
+      const title = source.title?.trim() || keyId.toUpperCase();
+      const glyph = bindingDragGlyph(source);
+      let iconSrc: string | null = null;
+
+      const iconPath =
+        (source.type === "app" || source.type === "folder") && source.path?.trim()
+          ? source.path.trim()
+          : null;
+      if (iconPath) {
+        void loadAppIconSrc(iconPath).then((src) => {
+          iconSrc = src;
+          setDragPreview((prev) => (prev && prev.keyId === keyId ? { ...prev, iconSrc: src } : prev));
+        });
+      }
+
+      const keyAtPoint = (x: number, y: number): string | null => {
+        const element = document.elementFromPoint(x, y);
+        return element?.closest<HTMLElement>("[data-key-id]")?.dataset.keyId ?? null;
+      };
+
+      const clearDrag = () => {
+        clearDragRef.current = null;
+        setDragFrom(null);
+        setDropTarget(null);
+        setDragPreview(null);
+        document.body.classList.remove("is-key-dragging");
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerEnd);
+        window.removeEventListener("pointercancel", onPointerCancel);
+      };
+      clearDragRef.current = clearDrag;
+
+      const onPointerMove = (moveEvent: globalThis.PointerEvent) => {
+        if (moveEvent.pointerId !== pointerId) return;
+        if (!dragging) {
+          const distance = Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY);
+          if (distance < 6) return;
+          dragging = true;
+          setDragFrom(keyId);
+          document.body.classList.add("is-key-dragging");
+          setDragPreview({
+            keyId,
+            title,
+            x: moveEvent.clientX,
+            y: moveEvent.clientY,
+            iconSrc,
+            glyph,
+          });
+        }
+        moveEvent.preventDefault();
+        setDragPreview((prev) =>
+          prev
+            ? { ...prev, x: moveEvent.clientX, y: moveEvent.clientY }
+            : {
+                keyId,
+                title,
+                x: moveEvent.clientX,
+                y: moveEvent.clientY,
+                iconSrc,
+                glyph,
+              },
+        );
+        const target = keyAtPoint(moveEvent.clientX, moveEvent.clientY);
+        setDropTarget(target && target !== keyId && isBindableKey(target) ? target : null);
+      };
+
+      const onPointerEnd = (endEvent: globalThis.PointerEvent) => {
+        if (endEvent.pointerId !== pointerId) return;
+        const target = keyAtPoint(endEvent.clientX, endEvent.clientY);
+        clearDrag();
+        if (!dragging || !target || target === keyId || !isBindableKey(target)) return;
+        suppressNextActivate.current = true;
+        window.setTimeout(() => {
+          suppressNextActivate.current = false;
+        }, 0);
+        void handleSwap(keyId, target);
+      };
+
+      const onPointerCancel = (cancelEvent: globalThis.PointerEvent) => {
+        if (cancelEvent.pointerId === pointerId) clearDrag();
+      };
+
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerEnd);
+      window.addEventListener("pointercancel", onPointerCancel);
+    },
+    [handleSwap, resolve],
+  );
+
+  // Escape cancels drag
+  useEffect(() => {
+    if (!dragFrom) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      clearDragRef.current?.();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [dragFrom]);
+
+  // Safety: remove body class on unmount
+  useEffect(() => {
+    return () => {
+      document.body.classList.remove("is-key-dragging");
+    };
+  }, []);
 
   useEffect(() => {
     onMenuOpenChange?.(menu != null);
@@ -125,12 +317,30 @@ export function KeyGrid({
     };
   }, [menu, closeMenu]);
 
+  useEffect(() => {
+    if (!pendingSwap) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || swapping) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      cancelSwap();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [cancelSwap, pendingSwap, swapping]);
+
   const menuBinding = menu ? resolve(menu.keyId) : undefined;
   const menuBindable = menu ? isBindableKey(menu.keyId) : false;
+  const dropBinding = dropTarget ? resolve(dropTarget) : undefined;
+  const isDragging = dragFrom != null;
 
   return (
-    <div className="kf-keyboard-wrap">
-      <div className="kf-keyboard" role="grid" aria-label="我的键盘">
+    <div className={`kf-keyboard-wrap${isDragging ? " kf-keyboard-wrap--dragging" : ""}`}>
+      <div
+        className={`kf-keyboard${isDragging ? " kf-keyboard--dragging" : ""}`}
+        role="grid"
+        aria-label="我的键盘"
+      >
         {KEYBOARD_ROWS.map((row, ri) => (
           <div className="kf-keyboard__row" key={ri} role="row">
             {row.map((slot, si) => {
@@ -141,13 +351,6 @@ export function KeyGrid({
                     className={`kf-keyboard__spacer kf-keyboard__spacer--${slot.size ?? "sm"}`}
                     aria-hidden
                   />
-                );
-              }
-              if (slot.kind === "add") {
-                return (
-                  <div key={`add-${ri}-${si}`} className="kf-key kf-key--add" title="占位">
-                    <span className="kf-key__glyph kf-key__glyph--empty">+</span>
-                  </div>
                 );
               }
               const keyId = slot.id;
@@ -163,32 +366,41 @@ export function KeyGrid({
                   dropTarget={dropTarget === keyId}
                   onActivate={handleActivate}
                   onContextMenu={(id, x, y) => setMenu({ keyId: id, x, y })}
-                  onDragStart={(id) => setDragFrom(id)}
-                  onDragOver={(id, e) => {
-                    if (!dragFrom || dragFrom === id) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                    setDropTarget(id);
-                  }}
-                  onDragLeave={(id) => {
-                    setDropTarget((cur) => (cur === id ? null : cur));
-                  }}
-                  onDrop={async (id) => {
-                    const from = dragFrom;
-                    setDragFrom(null);
-                    setDropTarget(null);
-                    if (from) await handleSwap(from, id);
-                  }}
-                  onDragEnd={() => {
-                    setDragFrom(null);
-                    setDropTarget(null);
-                  }}
+                  onPointerDragStart={handlePointerDragStart}
                 />
               );
             })}
           </div>
         ))}
       </div>
+
+      {dragPreview ? (
+        <div
+          className={`kf-drag-ghost${dropTarget ? " kf-drag-ghost--over" : ""}`}
+          style={{
+            left: dragPreview.x,
+            top: dragPreview.y,
+          }}
+          aria-hidden
+        >
+          <span className="kf-drag-ghost__corner">{dragPreview.keyId.toUpperCase()}</span>
+          {dragPreview.iconSrc ? (
+            <span className="kf-drag-ghost__glyph kf-drag-ghost__glyph--icon">
+              <img src={dragPreview.iconSrc} alt="" draggable={false} />
+            </span>
+          ) : (
+            <span className="kf-drag-ghost__glyph">{dragPreview.glyph}</span>
+          )}
+          <span className="kf-drag-ghost__title">{dragPreview.title}</span>
+          <span className="kf-drag-ghost__hint">
+            {dropTarget
+              ? dropBinding
+                ? `松开：与 ${dropTarget.toUpperCase()} 交换`
+                : `松开：移到 ${dropTarget.toUpperCase()}`
+              : "拖到目标键位"}
+          </span>
+        </div>
+      ) : null}
 
       {menu ? (
         <div
@@ -299,9 +511,47 @@ export function KeyGrid({
             )
           ) : (
             <button type="button" role="menuitem" disabled>
-              此键占位中
+              此键不可绑定
             </button>
           )}
+        </div>
+      ) : null}
+
+      {pendingSwap ? (
+        <div className="kf-confirm-overlay" role="presentation" onMouseDown={cancelSwap}>
+          <section
+            className="kf-confirm"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="swap-confirm-title"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <h3 id="swap-confirm-title">
+              {pendingSwap.targetName ? "确认交换键位" : "确认移动键位"}
+            </h3>
+            <p>
+              {pendingSwap.targetName ? (
+                <>
+                  将 <strong>{pendingSwap.from.toUpperCase()} · {pendingSwap.sourceName}</strong> 与{" "}
+                  <strong>{pendingSwap.to.toUpperCase()} · {pendingSwap.targetName}</strong> 交换。
+                </>
+              ) : (
+                <>
+                  将 <strong>{pendingSwap.from.toUpperCase()} · {pendingSwap.sourceName}</strong> 移动到{" "}
+                  <strong>{pendingSwap.to.toUpperCase()}</strong> 键位。
+                </>
+              )}
+            </p>
+            {swapError ? <p className="kf-confirm__error">{swapError}</p> : null}
+            <footer className="kf-confirm__footer">
+              <button type="button" onClick={cancelSwap} disabled={swapping}>
+                取消
+              </button>
+              <button type="button" className="kf-confirm__primary" onClick={() => void confirmSwap()} disabled={swapping}>
+                {swapping ? "保存中…" : pendingSwap.targetName ? "确认交换" : "确认移动"}
+              </button>
+            </footer>
+          </section>
         </div>
       ) : null}
     </div>

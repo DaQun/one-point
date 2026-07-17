@@ -88,14 +88,8 @@ fn unique_path(path: PathBuf) -> PathBuf {
     if !path.exists() {
         return path;
     }
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("浮光");
-    let ext = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("png");
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("浮光");
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("png");
     let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
     for i in 1..1000 {
         let candidate = parent.join(format!("{stem}-{i}.{ext}"));

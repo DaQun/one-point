@@ -4,6 +4,6 @@ pub mod paste;
 pub mod store;
 pub mod watcher;
 
-pub use paste::{PasteResult, paste_to_previous_app};
-pub use store::{ClipItem, ClipKind, ClipStore, default_clip_dir};
-pub use watcher::{ClipRuntime, start_watcher};
+pub use paste::{paste_to_previous_app, PasteResult};
+pub use store::{default_clip_dir, ClipItem, ClipKind, ClipStore};
+pub use watcher::{start_watcher, ClipRuntime};

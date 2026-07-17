@@ -85,10 +85,7 @@ fn entry_from_path(path: &Path) -> Option<AppEntry> {
 
     // Skip common uninstall shortcuts.
     let lower = name.to_lowercase();
-    if lower.contains("uninstall")
-        || lower.contains("卸载")
-        || lower.starts_with("unins")
-    {
+    if lower.contains("uninstall") || lower.contains("卸载") || lower.starts_with("unins") {
         return None;
     }
 
@@ -141,8 +138,7 @@ fn resolve_lnk_target(lnk: &Path) -> Option<String> {
     if data.len() < offset + 0x1c {
         return None;
     }
-    let link_info_size =
-        u32::from_le_bytes(data[offset..offset + 4].try_into().ok()?) as usize;
+    let link_info_size = u32::from_le_bytes(data[offset..offset + 4].try_into().ok()?) as usize;
     if link_info_size < 0x1c || data.len() < offset + link_info_size {
         return None;
     }
@@ -160,11 +156,9 @@ fn resolve_lnk_target(lnk: &Path) -> Option<String> {
     }
 
     // Prefer Unicode local base path if present (LinkInfo header >= 0x24).
-    let link_info_header_size =
-        u32::from_le_bytes(link_info[0x04..0x08].try_into().ok()?) as usize;
+    let link_info_header_size = u32::from_le_bytes(link_info[0x04..0x08].try_into().ok()?) as usize;
     if link_info_header_size >= 0x24 {
-        let uni_off =
-            u32::from_le_bytes(link_info[0x1c..0x20].try_into().ok()?) as usize;
+        let uni_off = u32::from_le_bytes(link_info[0x1c..0x20].try_into().ok()?) as usize;
         if uni_off > 0 && uni_off < link_info.len() {
             if let Some(s) = read_utf16z(&link_info[uni_off..]) {
                 if !s.is_empty() {

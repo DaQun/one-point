@@ -25,9 +25,10 @@ open = "5"
 tauri-plugin-dialog = "2"
 winreg = "0.55"
 arboard = "3"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
@@ -38,6 +39,8 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# Cross-platform screen/window capture (Windows: DXGI via xcap).
+xcap = "0.4"
 
 [dev-dependencies]
 tempfile = "3"

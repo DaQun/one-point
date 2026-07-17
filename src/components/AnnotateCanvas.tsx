@@ -1,9 +1,12 @@
 import {
+  forwardRef,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -14,21 +17,38 @@ export type AnnotateTool = "rect" | "arrow" | "text" | "mosaic";
 export interface AnnotateCanvasProps {
   /** Absolute filesystem path of the source PNG. */
   imagePath: string;
+  initialTool?: AnnotateTool;
+  activeTool?: AnnotateTool;
+  showToolbar?: boolean;
+  onToolChange?: (tool: AnnotateTool) => void;
+  onHistoryChange?: (canUndo: boolean, canRedo: boolean) => void;
   onBack: () => void;
-  onClose: () => void;
+  onClose: () => void | Promise<void>;
   onStatus?: (msg: string | null) => void;
+  inline?: boolean;
+  toolbarStyle?: CSSProperties;
+}
+
+export interface AnnotateCanvasHandle {
+  setTool: (tool: AnnotateTool) => void;
+  undo: () => void;
+  redo: () => void;
+  copy: () => void;
+  save: () => void;
 }
 
 const STROKE = "#ff4d4f";
 const LINE_WIDTH_CSS = 3;
 const MOSAIC_BLOCK_CSS = 12;
 const FONT_SIZE_CSS = 20;
+const IPC_TIMEOUT_MS = 15_000;
+const SAVE_TIMEOUT_MS = 30_000;
 
-const TOOLS: { id: AnnotateTool; label: string; shortcut: string }[] = [
-  { id: "rect", label: "矩形", shortcut: "R / 1" },
-  { id: "arrow", label: "箭头", shortcut: "A / 2" },
-  { id: "text", label: "文字", shortcut: "T / 3" },
-  { id: "mosaic", label: "马赛克", shortcut: "M / 4" },
+const TOOLS: { id: AnnotateTool; label: string; icon: string; shortcut: string }[] = [
+  { id: "rect", label: "矩形", icon: "□", shortcut: "R / 1" },
+  { id: "arrow", label: "箭头", icon: "↗", shortcut: "A / 2" },
+  { id: "text", label: "文字", icon: "T", shortcut: "T / 3" },
+  { id: "mosaic", label: "马赛克", icon: "▦", shortcut: "M / 4" },
 ];
 
 interface Point {
@@ -58,6 +78,7 @@ type AnnotationCommand =
 type PreviewCommand = Exclude<AnnotationCommand, { kind: "text" }>;
 
 interface TextDraft {
+  id: number;
   x: number;
   y: number;
   value: string;
@@ -264,6 +285,31 @@ function errMsg(error: unknown): string {
   return String(error);
 }
 
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function withTimeout<T>(
+  promise: Promise<T>,
+  label: string,
+  timeoutMs = IPC_TIMEOUT_MS,
+): Promise<T> {
+  let timer: number | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = window.setTimeout(
+          () => reject(new Error(`${label}超时，请重试`)),
+          timeoutMs,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer != null) window.clearTimeout(timer);
+  }
+}
+
 /**
  * Layered annotation surface.
  *
@@ -271,12 +317,23 @@ function errMsg(error: unknown): string {
  * pixels, and undo/redo stores compact drawing commands. This avoids keeping
  * 30 full-screen ImageData snapshots in memory (about 1 GB at 4K).
  */
-export function AnnotateCanvas({
-  imagePath,
-  onBack,
-  onClose,
-  onStatus,
-}: AnnotateCanvasProps) {
+export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasProps>(
+  function AnnotateCanvas(
+    {
+      imagePath,
+      initialTool = "rect",
+      activeTool,
+      showToolbar = true,
+      onToolChange,
+      onHistoryChange,
+      onBack,
+      onClose,
+      onStatus,
+      inline = false,
+      toolbarStyle,
+    },
+    ref,
+  ) {
   const baseImageRef = useRef<HTMLImageElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const scratchRef = useRef<HTMLCanvasElement | null>(null);
@@ -287,9 +344,12 @@ export function AnnotateCanvas({
   const previewFrameRef = useRef<number | null>(null);
   const textAnchorRef = useRef<Point | null>(null);
   const textDraftRef = useRef<TextDraft | null>(null);
-  const finishTimerRef = useRef<number | null>(null);
+  const textDraftSequenceRef = useRef(0);
+  const textInputRef = useRef<HTMLInputElement>(null);
+  const textComposingRef = useRef(false);
+  const busyRef = useRef(false);
 
-  const [tool, setTool] = useState<AnnotateTool>("rect");
+  const [internalTool, setInternalTool] = useState<AnnotateTool>(initialTool);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
@@ -299,6 +359,20 @@ export function AnnotateCanvas({
   const [localStatus, setLocalStatus] = useState<string | null>(null);
 
   const imageUrl = useMemo(() => convertFileSrc(imagePath), [imagePath]);
+  const tool = activeTool ?? internalTool;
+
+  const selectTool = useCallback(
+    (next: AnnotateTool) => {
+      setInternalTool(next);
+      onToolChange?.(next);
+    },
+    [onToolChange],
+  );
+
+  const updateBusy = useCallback((next: boolean) => {
+    busyRef.current = next;
+    setBusy(next);
+  }, []);
 
   const setStatus = useCallback(
     (message: string | null) => {
@@ -313,6 +387,18 @@ export function AnnotateCanvas({
     setTextDraft(next);
   }, []);
 
+  const syncTextDraftValue = useCallback(
+    (value: string) => {
+      const draft = textDraftRef.current;
+      if (!draft) return;
+      if (textInputRef.current && textInputRef.current.value !== value) {
+        textInputRef.current.value = value;
+      }
+      updateTextDraft({ ...draft, value });
+    },
+    [updateTextDraft],
+  );
+
   const clearPreviewFrame = useCallback(() => {
     if (previewFrameRef.current != null) {
       window.cancelAnimationFrame(previewFrameRef.current);
@@ -321,17 +407,13 @@ export function AnnotateCanvas({
     pendingPreviewRef.current = null;
   }, []);
 
-  const clearFinishTimer = useCallback(() => {
-    if (finishTimerRef.current != null) {
-      window.clearTimeout(finishTimerRef.current);
-      finishTimerRef.current = null;
-    }
-  }, []);
-
   const syncHistoryButtons = useCallback(() => {
-    setCanUndo(historyRef.current.length > 0);
-    setCanRedo(redoRef.current.length > 0);
-  }, []);
+    const nextCanUndo = historyRef.current.length > 0;
+    const nextCanRedo = redoRef.current.length > 0;
+    setCanUndo(nextCanUndo);
+    setCanRedo(nextCanRedo);
+    onHistoryChange?.(nextCanUndo, nextCanRedo);
+  }, [onHistoryChange]);
 
   const scratchCanvas = useCallback(() => {
     if (!scratchRef.current) scratchRef.current = document.createElement("canvas");
@@ -380,12 +462,13 @@ export function AnnotateCanvas({
   const commitText = useCallback(() => {
     const draft = textDraftRef.current;
     const anchor = textAnchorRef.current;
+    const inputValue = textInputRef.current?.value;
     textDraftRef.current = null;
     textAnchorRef.current = null;
     setTextDraft(null);
     if (!draft || !anchor) return;
 
-    const value = draft.value.trim();
+    const value = (inputValue ?? draft.value).trim();
     if (!value) return;
     commitCommand({ kind: "text", at: anchor, value, fontSize: draft.fontSize });
   }, [commitCommand]);
@@ -397,7 +480,6 @@ export function AnnotateCanvas({
 
   const resetEditor = useCallback(() => {
     clearPreviewFrame();
-    clearFinishTimer();
     historyRef.current = [];
     redoRef.current = [];
     dragOriginRef.current = null;
@@ -405,10 +487,11 @@ export function AnnotateCanvas({
     scratchRef.current = null;
     updateTextDraft(null);
     setReady(false);
-    setBusy(false);
+    updateBusy(false);
     setPreview(null);
     setCanUndo(false);
     setCanRedo(false);
+    onHistoryChange?.(false, false);
     setStatus(null);
     const canvas = canvasRef.current;
     if (canvas) {
@@ -416,19 +499,26 @@ export function AnnotateCanvas({
       canvas.width = 1;
       canvas.height = 1;
     }
-  }, [clearFinishTimer, clearPreviewFrame, setStatus, updateTextDraft]);
+  }, [clearPreviewFrame, onHistoryChange, setStatus, updateBusy, updateTextDraft]);
 
   useEffect(() => {
     resetEditor();
   }, [imagePath, resetEditor]);
 
+  useEffect(() => {
+    if (!textDraft) return;
+    const frame = window.requestAnimationFrame(() => {
+      textInputRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [textDraft?.x, textDraft?.y]);
+
   useEffect(
     () => () => {
       clearPreviewFrame();
-      clearFinishTimer();
       scratchRef.current = null;
     },
-    [clearFinishTimer, clearPreviewFrame],
+    [clearPreviewFrame],
   );
 
   const onImageLoad = useCallback(() => {
@@ -530,11 +620,14 @@ export function AnnotateCanvas({
     const point = canvasPoint(canvas, event.clientX, event.clientY);
 
     if (tool === "text") {
+      event.preventDefault();
+      event.stopPropagation();
       if (textDraftRef.current) commitText();
       const bounds = canvas.getBoundingClientRect();
       const metrics = canvasMetrics(canvas);
       textAnchorRef.current = point;
       updateTextDraft({
+        id: ++textDraftSequenceRef.current,
         x: Math.max(0, Math.min(event.clientX - bounds.left, Math.max(0, bounds.width - 170))),
         y: Math.max(0, Math.min(event.clientY - bounds.top, Math.max(0, bounds.height - 38))),
         value: "",
@@ -605,70 +698,127 @@ export function AnnotateCanvas({
     if (!ctx) throw new Error("导出画布未就绪");
     ctx.drawImage(base, 0, 0);
     ctx.drawImage(annotations, 0, 0);
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      output.toBlob(
-        (value) => (value ? resolve(value) : reject(new Error("导出 PNG 失败"))),
-        "image/png",
+    let blob: Blob;
+    try {
+      blob = await withTimeout(
+        new Promise<Blob>((resolve, reject) => {
+          output.toBlob(
+            (value) => (value ? resolve(value) : reject(new Error("导出 PNG 失败"))),
+            "image/png",
+          );
+        }),
+        "导出标注图片",
       );
-    });
+    } catch (error) {
+      output.width = 0;
+      output.height = 0;
+      console.error("[FuGuang/浮光] annotation canvas export failed", error);
+      throw new Error(errMsg(error) || "导出标注图片失败，请重试");
+    }
     output.width = 0;
     output.height = 0;
     const bytes = new Uint8Array(await blob.arrayBuffer());
     try {
-      return await invoke<string>("write_temp_png", { bytes });
-    } catch {
-      return await invoke<string>("write_temp_png", { bytes: Array.from(bytes) });
+      return await withTimeout(
+        invoke<string>("write_temp_png", { bytes }),
+        "写入标注图片",
+      );
+    } catch (error) {
+      if (errMsg(error).includes("超时")) throw error;
+      return await withTimeout(
+        invoke<string>("write_temp_png", { bytes: Array.from(bytes) }),
+        "写入标注图片",
+      );
     }
   }, []);
 
-  const scheduleFinish = useCallback(
-    (delay: number) => {
-      clearFinishTimer();
-      finishTimerRef.current = window.setTimeout(() => {
-        finishTimerRef.current = null;
-        onClose();
-      }, delay);
+  const closeAfterSuccess = useCallback(
+    async (delay: number) => {
+      await wait(delay);
+      await Promise.resolve(onClose());
     },
-    [clearFinishTimer, onClose],
+    [onClose],
   );
 
   const onCopy = useCallback(async () => {
-    if (!ready || busy) return;
+    if (!ready || busyRef.current) return;
     commitText();
-    setBusy(true);
+    updateBusy(true);
     setStatus(null);
     try {
       const path = await exportTempPng();
-      await invoke("copy_image_file_to_clipboard", { path });
+      await withTimeout(
+        invoke("copy_image_file_to_clipboard", { path }),
+        "复制到剪贴板",
+      );
       setStatus("已复制到剪贴板");
-      scheduleFinish(280);
+      await closeAfterSuccess(280);
     } catch (error) {
       setStatus(errMsg(error) || "复制失败");
-      setBusy(false);
+    } finally {
+      updateBusy(false);
     }
-  }, [busy, commitText, exportTempPng, ready, scheduleFinish, setStatus]);
+  }, [closeAfterSuccess, commitText, exportTempPng, ready, setStatus, updateBusy]);
 
   const onSave = useCallback(async () => {
-    if (!ready || busy) return;
+    if (!ready || busyRef.current) return;
     commitText();
-    setBusy(true);
+    updateBusy(true);
     setStatus(null);
     try {
       const path = await exportTempPng();
-      const destination = await invoke<string>("save_screenshot", {
-        tempPath: path,
-        destDir: null,
-      });
+      const destination = await withTimeout(
+        invoke<string>("save_screenshot", {
+          tempPath: path,
+          destDir: null,
+        }),
+        "保存截图",
+        SAVE_TIMEOUT_MS,
+      );
       setStatus(`已保存：${destination}`);
-      scheduleFinish(480);
+      await closeAfterSuccess(480);
     } catch (error) {
       setStatus(errMsg(error) || "保存失败");
-      setBusy(false);
+    } finally {
+      updateBusy(false);
     }
-  }, [busy, commitText, exportTempPng, ready, scheduleFinish, setStatus]);
+  }, [closeAfterSuccess, commitText, exportTempPng, ready, setStatus, updateBusy]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      setTool: (nextTool) => {
+        if (textDraftRef.current) commitText();
+        selectTool(nextTool);
+      },
+      undo: onUndo,
+      redo: onRedo,
+      copy: () => {
+        void onCopy();
+      },
+      save: () => {
+        void onSave();
+      },
+    }),
+    [onCopy, onRedo, onSave, onUndo, selectTool],
+  );
+
+  const onRequestClose = useCallback(async () => {
+    if (busyRef.current) return;
+    updateBusy(true);
+    setStatus(null);
+    try {
+      await Promise.resolve(onClose());
+    } catch (error) {
+      setStatus(errMsg(error) || "关闭截图失败");
+    } finally {
+      updateBusy(false);
+    }
+  }, [onClose, setStatus, updateBusy]);
 
   const onTextSubmit = (event: FormEvent) => {
     event.preventDefault();
+    if (textComposingRef.current) return;
     commitText();
   };
 
@@ -678,6 +828,31 @@ export function AnnotateCanvas({
       if (busy || !ready) return;
 
       const modifier = event.ctrlKey || event.metaKey;
+      if (textDraftRef.current) {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          commitText();
+          return;
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          cancelText();
+          return;
+        }
+        if (!modifier && event.key === "Backspace") {
+          event.preventDefault();
+          const draft = textDraftRef.current;
+          if (draft) syncTextDraftValue(draft.value.slice(0, -1));
+          return;
+        }
+        if (!modifier && event.key.length === 1) {
+          event.preventDefault();
+          const draft = textDraftRef.current;
+          if (draft) syncTextDraftValue(`${draft.value}${event.key}`);
+          return;
+        }
+      }
+
       if (modifier && event.key.toLowerCase() === "z") {
         event.preventDefault();
         if (event.shiftKey) onRedo();
@@ -719,12 +894,23 @@ export function AnnotateCanvas({
       if (selected) {
         event.preventDefault();
         if (textDraftRef.current) commitText();
-        setTool(selected);
+        selectTool(selected);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, commitText, onCopy, onRedo, onSave, onUndo, ready]);
+  }, [
+    busy,
+    cancelText,
+    commitText,
+    onCopy,
+    onRedo,
+    onSave,
+    onUndo,
+    ready,
+    selectTool,
+    syncTextDraftValue,
+  ]);
 
   const previewRect =
     preview && (preview.kind === "rect" || preview.kind === "mosaic")
@@ -734,49 +920,103 @@ export function AnnotateCanvas({
       : null;
 
   return (
-    <div className="annotate" onPointerDown={(event) => event.stopPropagation()}>
-      <div className="annotate__toolbar" role="toolbar" aria-label="标注工具">
+    <div
+      className={`annotate${inline ? " annotate--inline" : ""}`}
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      {showToolbar ? (
+        <div
+          className="annotate__toolbar shot-toolbar shot-toolbar--wx"
+          style={toolbarStyle}
+          role="toolbar"
+          aria-label="标注工具"
+        >
         {TOOLS.map((item) => (
           <button
             key={item.id}
             type="button"
-            className={tool === item.id ? "annotate__tool--active" : undefined}
+            className={`shot-tb-btn${tool === item.id ? " annotate__tool--active" : ""}`}
             disabled={busy}
             title={`${item.label} (${item.shortcut})`}
             onClick={() => {
               if (textDraftRef.current) commitText();
-              setTool(item.id);
+              selectTool(item.id);
             }}
           >
-            {item.label}
+            <span className="shot-tb-btn__icon" aria-hidden>
+              {item.icon}
+            </span>
+            <span className="shot-tb-btn__label">{item.label}</span>
           </button>
         ))}
-        <button type="button" disabled={busy || !canUndo} onClick={onUndo} title="撤销 (Ctrl+Z)">
-          撤销
+        <button
+          type="button"
+          className="shot-tb-btn"
+          disabled={busy || !canUndo}
+          onClick={onUndo}
+          title="撤销 (Ctrl+Z)"
+        >
+          <span className="shot-tb-btn__icon" aria-hidden>↶</span>
+          <span className="shot-tb-btn__label">撤销</span>
         </button>
-        <button type="button" disabled={busy || !canRedo} onClick={onRedo} title="重做 (Ctrl+Y / Ctrl+Shift+Z)">
-          重做
+        <button
+          type="button"
+          className="shot-tb-btn"
+          disabled={busy || !canRedo}
+          onClick={onRedo}
+          title="重做 (Ctrl+Y / Ctrl+Shift+Z)"
+        >
+          <span className="shot-tb-btn__icon" aria-hidden>↷</span>
+          <span className="shot-tb-btn__label">重做</span>
         </button>
-        <span className="annotate__sep" aria-hidden />
-        <button type="button" disabled={busy || !ready} onClick={() => void onCopy()}>
-          复制
+        <span className="shot-toolbar__sep" aria-hidden />
+        <button
+          type="button"
+          className="shot-tb-btn"
+          disabled={busy || !ready}
+          onClick={() => void onSave()}
+          title="保存 (Ctrl+S)"
+        >
+          <span className="shot-tb-btn__icon" aria-hidden>⬇</span>
+          <span className="shot-tb-btn__label">保存</span>
         </button>
-        <button type="button" disabled={busy || !ready} onClick={() => void onSave()}>
-          保存
+        <button
+          type="button"
+          className="shot-tb-btn"
+          disabled={busy}
+          onClick={onBack}
+          title="返回选区"
+        >
+          <span className="shot-tb-btn__icon" aria-hidden>↺</span>
+          <span className="shot-tb-btn__label">返回</span>
         </button>
-        <button type="button" disabled={busy} onClick={onBack}>
-          返回
+        <button
+          type="button"
+          className="shot-tb-btn shot-tb-btn--cancel"
+          disabled={busy}
+          onClick={() => void onRequestClose()}
+          title="取消 (Esc)"
+        >
+          <span className="shot-tb-btn__icon" aria-hidden>✕</span>
         </button>
-        <button type="button" className="shot-toolbar__close" disabled={busy} onClick={onClose}>
-          关闭
+        <button
+          type="button"
+          className="shot-tb-btn shot-tb-btn--ok"
+          disabled={busy || !ready}
+          onClick={() => void onCopy()}
+          title="完成并复制"
+        >
+          <span className="shot-tb-btn__icon" aria-hidden>✓</span>
         </button>
-      </div>
+        </div>
+      ) : null}
 
       <div className="annotate__stage">
         <div className="annotate__canvas-wrap">
           <img
             ref={baseImageRef}
             className="annotate__image"
+            crossOrigin="anonymous"
             src={imageUrl}
             alt="截图标注底图"
             draggable={false}
@@ -828,20 +1068,28 @@ export function AnnotateCanvas({
           ) : null}
           {textDraft ? (
             <form
+              key={textDraft.id}
               className="annotate__text-form"
               style={{ left: textDraft.x, top: textDraft.y }}
               onSubmit={onTextSubmit}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
             >
               <input
+                ref={textInputRef}
                 autoFocus
                 className="annotate__text-input"
-                value={textDraft.value}
+                defaultValue={textDraft.value}
                 placeholder="输入文字，Enter 确认"
-                onChange={(event) => {
-                  const next = textDraftRef.current
-                    ? { ...textDraftRef.current, value: event.target.value }
-                    : null;
-                  updateTextDraft(next);
+                onInput={(event) => {
+                  syncTextDraftValue(event.currentTarget.value);
+                }}
+                onCompositionStart={() => {
+                  textComposingRef.current = true;
+                }}
+                onCompositionEnd={(event) => {
+                  textComposingRef.current = false;
+                  syncTextDraftValue(event.currentTarget.value);
                 }}
                 onKeyDown={(event) => {
                   if (event.key === "Escape") {
@@ -849,10 +1097,6 @@ export function AnnotateCanvas({
                     event.stopPropagation();
                     cancelText();
                   }
-                }}
-                onBlur={() => {
-                  if (textDraftRef.current?.value.trim()) commitText();
-                  else cancelText();
                 }}
               />
             </form>
@@ -864,4 +1108,5 @@ export function AnnotateCanvas({
       {!ready && !localStatus ? <p className="shot-status">加载中…</p> : null}
     </div>
   );
-}
+  },
+);

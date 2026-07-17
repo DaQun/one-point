@@ -40,8 +40,7 @@ pub fn export_config_json(cfg: &AppConfig) -> Result<String, String> {
 
 /// Parse config JSON. Requires `version >= 1`. Unknown fields are ignored by serde.
 pub fn import_config_json(json: &str) -> Result<AppConfig, String> {
-    let cfg: AppConfig =
-        serde_json::from_str(json).map_err(|e| format!("配置 JSON 无效: {e}"))?;
+    let cfg: AppConfig = serde_json::from_str(json).map_err(|e| format!("配置 JSON 无效: {e}"))?;
     if cfg.version < 1 {
         return Err(format!("配置版本须 ≥ 1，当前为 {}", cfg.version));
     }
