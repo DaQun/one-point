@@ -1,18 +1,28 @@
-# Logs
+# Logs / debug captures
 logs
 *.log
+*.err
+*.out
+build-log.txt
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Runtime / process leftovers
+*.pid
+.fugang.pid
+
+# Dependencies & build output
 node_modules
 dist
 dist-ssr
 *.local
+src-tauri/target
+src-tauri/gen
 
-# Editor directories and files
+# Editor
 .vscode/
 .idea
 .DS_Store
@@ -22,8 +32,14 @@ dist-ssr
 *.sln
 *.sw?
 
-# Local Node install / upgrade scratch (do not ship node.exe)
+# Local Node install / upgrade (portable node.exe ~88MB — never commit)
 .node-upgrade/
+tools/nodejs/
 
-# Superpowers / agent SDD working files (briefs, diffs, progress)
+# Superpowers / agent SDD working files
 .superpowers/
+
+# Local smoke / ad-hoc test assets
+uploads/
+unified-toolbar-smoke.png
+force-show.ps1
