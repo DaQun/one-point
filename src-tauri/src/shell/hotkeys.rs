@@ -269,30 +269,7 @@ fn force_foreground_windows(w: &WebviewWindow, always_on_top: bool) {
     };
 
     unsafe {
-        let fg = GetForegroundWindow();
-        // Already foreground — skip AttachThreadInput (avoids nested attach crashes).
-        if fg == hwnd {
-            ShowWindow(hwnd, SW_SHOW);
-            SetWindowPos(
-                hwnd,
-                z,
-                0,
-                0,
-                0,
-                0,
-                SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE,
-            );
-            return;
-        }
-
-        let mut fg_pid: u32 = 0;
-        let fg_tid = GetWindowThreadProcessId(fg, &mut fg_pid);
-        let cur_tid = GetCurrentThreadId();
-        let attached = !fg.is_null() && fg_tid != 0 && fg_tid != cur_tid;
-        if attached {
-            let _ = AttachThreadInput(fg_tid, cur_tid, 1);
-        }
-
+        // Only ever thrash OUR panel window here — never foreign HWNDs.
         ShowWindow(hwnd, SW_RESTORE);
         ShowWindow(hwnd, SW_SHOW);
         SetWindowPos(
@@ -305,15 +282,39 @@ fn force_foreground_windows(w: &WebviewWindow, always_on_top: bool) {
             SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE,
         );
         BringWindowToTop(hwnd);
-        let ok = SetForegroundWindow(hwnd);
-        debug_log(&format!(
-            "force_foreground hwnd={hwnd:?} always_on_top={always_on_top} SetForegroundWindow={ok}"
-        ));
 
-        // Always detach if we attached — leaving threads attached can hang/crash.
+        let fg = GetForegroundWindow();
+        if fg == hwnd {
+            debug_log("force_foreground: already foreground (no attach)");
+            return;
+        }
+
+        // Soft path first: hotkey / tray click usually already grants foreground
+        // rights. Avoid AttachThreadInput against the previous app (Weixin /
+        // Electron) — coupling queues can hang either side if detach races.
+        let ok = SetForegroundWindow(hwnd);
+        if ok != 0 || GetForegroundWindow() == hwnd {
+            debug_log(&format!(
+                "force_foreground hwnd={hwnd:?} always_on_top={always_on_top} soft ok"
+            ));
+            return;
+        }
+
+        // Hard path only when soft failed: attach briefly, then always detach.
+        let mut fg_pid: u32 = 0;
+        let fg_tid = GetWindowThreadProcessId(fg, &mut fg_pid);
+        let cur_tid = GetCurrentThreadId();
+        let attached = !fg.is_null() && fg_tid != 0 && fg_tid != cur_tid;
+        if attached {
+            let _ = AttachThreadInput(fg_tid, cur_tid, 1);
+        }
+        let ok2 = SetForegroundWindow(hwnd);
         if attached {
             let _ = AttachThreadInput(fg_tid, cur_tid, 0);
         }
+        debug_log(&format!(
+            "force_foreground hwnd={hwnd:?} always_on_top={always_on_top} attach ok={ok2}"
+        ));
     }
 }
 

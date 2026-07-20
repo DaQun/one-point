@@ -126,12 +126,9 @@ fn try_toggle_or_activate(target_path: &str) -> ToggleResult {
     if fg_is_ours {
         // Only minimize the foreground window. Bulk-minimizing every HWND of
         // Electron apps (Feishu/Lark) can leave them unresponsive to clicks.
-        unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::ShowWindowAsync(
-                fg,
-                windows_sys::Win32::UI::WindowsAndMessaging::SW_MINIMIZE,
-            );
-        }
+        // Prefer SC_MINIMIZE through the app's message pump — ShowWindowAsync
+        // SW_MINIMIZE freezes Weixin (WeChat 4.x) on the next restore.
+        minimize_window(fg);
         hotkeys::debug_log(&format!(
             "app_toggle: minimized foreground hwnd={fg:?} for `{target_name}`"
         ));
@@ -139,15 +136,19 @@ fn try_toggle_or_activate(target_path: &str) -> ToggleResult {
     }
 
     // Prefer a real UI surface: visible + titled, then minimized, then any.
-    let best = windows
-        .iter()
-        .find(|w| w.visible && !w.minimized && w.has_title)
-        .or_else(|| windows.iter().find(|w| w.visible && !w.minimized))
-        .or_else(|| windows.iter().find(|w| w.minimized && w.has_title))
-        .or_else(|| windows.iter().find(|w| w.minimized))
-        .or_else(|| windows.iter().find(|w| w.visible && w.has_title))
-        .or_else(|| windows.iter().find(|w| w.visible))
-        .unwrap_or(&windows[0]);
+    // Among equal-priority candidates, pick the largest (main frame over trays).
+    let best = pick_best_window(&windows);
+
+    // Tray / intentionally-hidden main frames: do NOT force-show with
+    // ShowWindow(SW_SHOW). That leaves Weixin/QQ/etc. half-restored and frozen.
+    // Fall through to spawn so the app's single-instance path wakes itself.
+    if !best.visible && !best.minimized {
+        hotkeys::debug_log(&format!(
+            "app_toggle: only hidden (tray?) hwnd={:?} for `{target_name}`, re-launch",
+            best.hwnd
+        ));
+        return ToggleResult::NotRunning;
+    }
 
     activate_window(best.hwnd);
     hotkeys::debug_log(&format!(
@@ -164,6 +165,34 @@ struct MatchWindow {
     visible: bool,
     minimized: bool,
     has_title: bool,
+    /// Client-ish area (width * height); used to prefer main frames over trays.
+    area: i64,
+}
+
+#[cfg(windows)]
+fn pick_best_window(windows: &[MatchWindow]) -> &MatchWindow {
+    let rank = |w: &MatchWindow| -> (u8, i64) {
+        let tier = if w.visible && !w.minimized && w.has_title {
+            0
+        } else if w.visible && !w.minimized {
+            1
+        } else if w.minimized && w.has_title {
+            2
+        } else if w.minimized {
+            3
+        } else if w.visible && w.has_title {
+            4
+        } else if w.visible {
+            5
+        } else {
+            6
+        };
+        (tier, -w.area) // lower tier wins; larger area wins within tier
+    };
+    windows
+        .iter()
+        .min_by_key(|w| rank(w))
+        .unwrap_or(&windows[0])
 }
 
 #[cfg(windows)]
@@ -242,13 +271,66 @@ unsafe extern "system" fn enum_windows_proc(
         return TRUE;
     }
 
+    // Skip known non-UI shells (tray message windows, etc.).
+    if title_len > 0 {
+        let mut buf = [0u16; 128];
+        let n = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextW(
+            hwnd,
+            buf.as_mut_ptr(),
+            buf.len() as i32,
+        );
+        if n > 0 {
+            let title = String::from_utf16_lossy(&buf[..n as usize]);
+            let t = title.to_ascii_lowercase();
+            if t.contains("trayicon")
+                || t.contains("tray icon")
+                || t.contains("msctls_progress")
+                || t == "default ime"
+                || t == "msctls_statusbar32"
+            {
+                return TRUE;
+            }
+        }
+    }
+
+    let area = window_area(hwnd);
+    // Zero-area ghosts and tiny always-on-top chips are not main frames.
+    // (Minimized windows report a small iconic size — keep those.)
+    if !minimized && area > 0 && area < 2_500 {
+        return TRUE;
+    }
+    if !minimized && area == 0 && !is_app {
+        return TRUE;
+    }
+
     ctx.found.push(MatchWindow {
         hwnd,
         visible,
         minimized,
         has_title: title_len > 0,
+        area,
     });
     TRUE
+}
+
+#[cfg(windows)]
+fn window_area(hwnd: windows_sys::Win32::Foundation::HWND) -> i64 {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut rc = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    unsafe {
+        if GetWindowRect(hwnd, &mut rc) == 0 {
+            return 0;
+        }
+    }
+    let w = (rc.right - rc.left).max(0) as i64;
+    let h = (rc.bottom - rc.top).max(0) as i64;
+    w * h
 }
 
 #[cfg(windows)]
@@ -300,37 +382,62 @@ fn path_matches(target_norm: &str, target_name: &str, process_path: &str) -> boo
     t_stem.eq_ignore_ascii_case(p_stem)
 }
 
-/// Bring an external app window forward without touching its input queue.
+/// Minimize a foreign app window without thrashing its show state.
 ///
-/// Never use `AttachThreadInput` against third-party apps (Feishu/Electron): if
-/// detach races or the target is mid-startup, their UI can stop accepting clicks.
-/// Prefer async show + SetForegroundWindow; hotkey delivery already grants us
-/// temporary foreground rights on Windows.
+/// Never force-minimize with `ShowWindow(SW_MINIMIZE)` / `ShowWindowAsync` as the
+/// primary path: Chromium hybrids (Weixin / Electron) can stop repainting after
+/// the next restore. Route through the app's own message loop via
+/// `WM_SYSCOMMAND / SC_MINIMIZE`. Async ShowWindow is only a last-resort
+/// fallback if the post is rejected.
 #[cfg(windows)]
-fn activate_window(hwnd: windows_sys::Win32::Foundation::HWND) {
+fn minimize_window(hwnd: windows_sys::Win32::Foundation::HWND) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, IsIconic, SetForegroundWindow, SetWindowPos, ShowWindowAsync,
-        HWND_TOP, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
+        IsWindow, PostMessageW, ShowWindowAsync, SC_MINIMIZE, SW_MINIMIZE, WM_SYSCOMMAND,
     };
 
     unsafe {
-        if IsIconic(hwnd) != 0 {
-            ShowWindowAsync(hwnd, SW_RESTORE);
-        } else {
-            ShowWindowAsync(hwnd, SW_SHOW);
+        if IsWindow(hwnd) == 0 {
+            return;
+        }
+        let posted = PostMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE as usize, 0);
+        if posted == 0 {
+            // Last resort only — async so we never block on a hung UI thread.
+            ShowWindowAsync(hwnd, SW_MINIMIZE);
+        }
+    }
+}
+
+/// Bring an external app window forward without touching its input queue.
+///
+/// Hard rules (learned from Feishu / Weixin freezes):
+/// - Never `AttachThreadInput` against third-party apps.
+/// - Never `SetWindowPos(..., SWP_SHOWWINDOW)` on foreign HWNDs.
+/// - Never `ShowWindow(SW_SHOW)` on tray-hidden windows (caller re-launches).
+/// - Prefer `SC_RESTORE` via the app's message pump; avoid stacking Z-order
+///   thrash (`BringWindowToTop` + `SetWindowPos`) on top of restore.
+/// Hotkey delivery already grants temporary foreground rights on Windows.
+#[cfg(windows)]
+fn activate_window(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsIconic, IsWindow, PostMessageW, SetForegroundWindow, ShowWindowAsync,
+        SC_RESTORE, SW_RESTORE, WM_SYSCOMMAND,
+    };
+
+    unsafe {
+        if IsWindow(hwnd) == 0 {
+            return;
         }
 
-        // Z-order only — do not force TOPMOST on foreign apps.
-        SetWindowPos(
-            hwnd,
-            HWND_TOP,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
-        BringWindowToTop(hwnd);
+        if IsIconic(hwnd) != 0 {
+            // 1) Let the app restore itself (message loop).
+            let _ = PostMessageW(hwnd, WM_SYSCOMMAND, SC_RESTORE as usize, 0);
+            // 2) Async restore as a belt-and-suspenders nudge. Must NOT be
+            //    paired with SetWindowPos(SWP_SHOWWINDOW) — that combo freezes
+            //    Weixin. Async avoids blocking us if their UI thread is stuck.
+            ShowWindowAsync(hwnd, SW_RESTORE);
+        }
+        // Visible non-minimized: only raise focus — no ShowWindow churn.
+
         let ok = SetForegroundWindow(hwnd);
         hotkeys::debug_log(&format!(
             "app_toggle: SetForegroundWindow hwnd={hwnd:?} ok={ok}"
