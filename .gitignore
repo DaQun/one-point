@@ -13,8 +13,7 @@ dist-ssr
 *.local
 
 # Editor directories and files
-.vscode/*
-!.vscode/extensions.json
+.vscode/
 .idea
 .DS_Store
 *.suo
@@ -22,3 +21,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local Node install / upgrade scratch (do not ship node.exe)
+.node-upgrade/
+
+# Superpowers / agent SDD working files (briefs, diffs, progress)
+.superpowers/
