@@ -43,3 +43,8 @@ tools/nodejs/
 uploads/
 unified-toolbar-smoke.png
 force-show.ps1
+
+# Internal design docs / local Node install helpers
+docs/superpowers/
+tools/
+
