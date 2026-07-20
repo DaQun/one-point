@@ -101,6 +101,3 @@ cargo test -- --nocapture
 | 默认直达修饰键 | `Ctrl` |
 | 安装包 | NSIS（`bundle.targets: ["nsis"]`） |
 
-## 验收清单
-
-手动发布验收见 [docs/superpowers/plans/v1-qa-checklist.md](docs/superpowers/plans/v1-qa-checklist.md)。
