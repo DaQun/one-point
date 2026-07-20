@@ -16,7 +16,6 @@ export interface PanelPageProps {
   onOpenSettings?: () => void;
   onOpenClipboard?: () => void;
   onOpenScreenshot?: () => void;
-  onImportExport?: () => void;
   /** External request to open search (top bar). */
   openSearchToken?: number;
 }
@@ -35,7 +34,6 @@ export function PanelPage({
   onOpenSettings,
   onOpenClipboard,
   onOpenScreenshot,
-  onImportExport,
   openSearchToken = 0,
 }: PanelPageProps) {
   const [config, setConfig] = useState<AppConfig>(defaultAppConfigV1);
@@ -194,39 +192,6 @@ export function PanelPage({
         </div>
       ) : (
         <>
-          <header className="kf-section-head">
-            <div>
-              <h2 className="kf-section-head__title">
-                我的键盘
-                <button
-                  type="button"
-                  className="kf-section-head__edit"
-                  title="编辑（占位）"
-                  onClick={() => setStatus("「编辑键盘」即将推出")}
-                >
-                  ✎
-                </button>
-              </h2>
-              <p className="kf-section-head__sub">点击按键快速启动应用、文件、命令或执行操作</p>
-            </div>
-            <div className="kf-section-head__actions">
-              <button
-                type="button"
-                className="kf-pill"
-                onClick={() => setStatus("「编辑键盘」即将推出")}
-              >
-                ✎ 编辑键盘
-              </button>
-              <button
-                type="button"
-                className="kf-pill"
-                onClick={() => onImportExport?.() ?? setStatus("请在设置中导入/导出配置")}
-              >
-                ⇪ 导入/导出
-              </button>
-            </div>
-          </header>
-
           {loading ? <p className="panel-status">加载中…</p> : null}
           {status ? (
             <p className="panel-status" role="status">

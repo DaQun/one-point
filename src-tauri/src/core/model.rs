@@ -12,7 +12,7 @@ pub enum BindingType {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionId {
-    // —— 浮光内置 UI ——
+    // —— 一点内置 UI ——
     Clipboard,
     Screenshot,
     Draft,
@@ -68,6 +68,35 @@ pub struct Binding {
     #[serde(default)]
     pub action: Option<ActionId>,
     pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RecentLaunchKind {
+    Binding,
+    App,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RecentLaunch {
+    pub kind: RecentLaunchKind,
+    pub title: String,
+    pub detail: String,
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub binding_type: Option<BindingType>,
+    #[serde(default)]
+    pub action: Option<ActionId>,
+    pub launched_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct RecentLaunchStore {
+    #[serde(default)]
+    pub items: Vec<RecentLaunch>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

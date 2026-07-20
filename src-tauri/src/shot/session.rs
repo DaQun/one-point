@@ -178,7 +178,7 @@ impl ShotFrameCache {
             *slot = Some(s.clone());
         }
         eprintln!(
-            "[FuGuang/浮光] snap sidecar {} windows → {}",
+            "[OnePoint/一点] snap sidecar {} windows → {}",
             windows.len(),
             s
         );
@@ -216,7 +216,7 @@ impl ShotFrameCache {
             let current = frame.as_ref().map(|f| f.path.as_str());
             if current != Some(expected) {
                 eprintln!(
-                    "[FuGuang/浮光] ignore stale screenshot close expected={expected} current={current:?}"
+                    "[OnePoint/一点] ignore stale screenshot close expected={expected} current={current:?}"
                 );
                 return false;
             }
@@ -239,7 +239,7 @@ impl ShotFrameCache {
         if let Ok(mut slot) = self.active.lock() {
             *slot = false;
         }
-        eprintln!("[FuGuang/浮光] screenshot session cleared path={cleared_path:?}");
+        eprintln!("[OnePoint/一点] screenshot session cleared path={cleared_path:?}");
         true
     }
 

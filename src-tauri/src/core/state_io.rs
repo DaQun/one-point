@@ -1,4 +1,4 @@
-//! App runtime state under `%APPDATA%\FuGuang\state.json` (not user config).
+//! App runtime state under `%APPDATA%\OnePoint\state.json` (not user config).
 
 use std::fs;
 use std::path::PathBuf;
@@ -37,7 +37,7 @@ pub fn load_state() -> AppUiState {
     match fs::read_to_string(&path) {
         Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
         Err(e) => {
-            eprintln!("[FuGuang/浮光] 读取 state.json 失败: {e}");
+            eprintln!("[OnePoint/一点] 读取 state.json 失败: {e}");
             AppUiState::default()
         }
     }

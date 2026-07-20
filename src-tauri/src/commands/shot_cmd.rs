@@ -11,13 +11,17 @@
 //!
 //! Hard capture order (Scheme B — freeze before black flash):
 //! 1. Enumerate snap windows via Win32 while desktop Z-order is still valid
-//! 2. Keep main painted but WDA-exclude it (+ hide shot if any)
-//! 3. **xcap::Monitor** freeze of cursor monitor — user still sees real desktop
+//! 2. Prepare main + hide shot: if the launcher is already on the desktop,
+//!    leave it mapped (only demote always-on-top so the overlay can cover it).
+//!    If main is already hidden, keep it hidden. Never WDA-exclude main:
+//!    toggling WDA_EXCLUDEFROMCAPTURE on a visible WebView2 window kills its
+//!    swapchain — the panel repaints pure white the next time it is shown.
+//! 3. **xcap::Monitor** freeze of all monitors into one virtual-desktop frame
 //! 4. Show freeze overlay TOPMOST with freeze already in session
-//! 5. Hide main under overlay (no lower-window flash)
-//! 6. emit `screenshot-reset` so webview paints freeze immediately
+//! 5. emit `screenshot-reset` so webview paints freeze immediately
 //!
-//! Capture failure: clear session, do not show broken overlay, restore main.
+//! Capture failure: clear session, do not show broken overlay, restore main
+//! only when we hid it for capture.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -34,6 +38,8 @@ use crate::AppState;
 
 static SCREENSHOT_TRANSITION: Mutex<()> = Mutex::new(());
 static SCREENSHOT_STARTING: AtomicBool = AtomicBool::new(false);
+/// True when start_screenshot left `main` mapped because it was already on the desktop.
+static MAIN_KEPT_VISIBLE_FOR_SHOT: AtomicBool = AtomicBool::new(false);
 
 fn lock_screenshot_transition() -> Result<MutexGuard<'static, ()>, String> {
     SCREENSHOT_TRANSITION
@@ -52,16 +58,6 @@ struct ScreenshotReset {
     monitor_count: u32,
     /// Visible top-level windows on this monitor, normalized and front to back.
     snap_windows: Vec<NormRectDto>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MonitorInfoDto {
-    pub index: u32,
-    pub width: u32,
-    pub height: u32,
-    pub left: i32,
-    pub top: i32,
 }
 
 #[cfg(windows)]
@@ -244,9 +240,8 @@ fn set_window_client_rect_exact(
     Ok(())
 }
 
-/// Place the screenshot webview on the same physical rect as xcap monitor geometry.
-fn prepare_screenshot_monitor(app: &AppHandle, monitor_index: u32) -> Result<(), String> {
-    let bounds = shot::monitor_bounds_at_index(monitor_index)?;
+/// Place the screenshot webview on the same physical rect as the freeze geometry.
+fn prepare_screenshot_bounds(app: &AppHandle, bounds: CaptureBounds) -> Result<(), String> {
     let shot = app
         .get_webview_window("screenshot")
         .ok_or_else(|| "截图窗口未创建".to_string())?;
@@ -429,7 +424,13 @@ fn hide_screenshot_overlay(shot: &WebviewWindow) -> Result<(), String> {
     // Keep the WebView tree hidden across reuse. The next freeze image releases
     // this guard from img.onload, so an old screenshot can never flash on reopen.
     let _ = shot.eval(
-        r#"try{var root=document.getElementById('root');if(root){root.style.visibility='hidden';}}catch(e){}"#,
+        r#"try{
+var root=document.getElementById('root');if(root){root.style.visibility='hidden';}
+if(window.__fugangSnapTeardown){try{window.__fugangSnapTeardown();}catch(e){}}
+['fugang-native-snap','fugang-native-snap-box','fugang-native-snap-chip'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});
+window.__fugangSnapLocked=true;window.__fugangLastHoverSnap=null;window.__fugangHitSnap=null;
+document.body&&document.body.classList.add('shot-selected');
+}catch(e){}"#,
     );
 
     #[cfg(windows)]
@@ -462,10 +463,17 @@ fn hide_screenshot_overlay(shot: &WebviewWindow) -> Result<(), String> {
     }
 }
 
-/// Hide main under an already-shown topmost cover without activating other apps.
-fn hide_main_under_cover(app: &AppHandle) {
+/// Whether the launcher panel is currently mapped on the desktop (not hidden/minimized).
+fn main_is_on_desktop(app: &AppHandle) -> bool {
+    app.get_webview_window("main")
+        .map(|w| w.is_visible().ok().unwrap_or(false) && !w.is_minimized().ok().unwrap_or(false))
+        .unwrap_or(false)
+}
+
+/// Hide main without activating other apps. Used only when the panel was already
+/// off-desktop so it cannot reappear mid-capture.
+fn hide_main_for_capture(app: &AppHandle) {
     if let Some(main) = app.get_webview_window("main") {
-        set_exclude_from_capture(&main, false);
         let _ = main.set_always_on_top(false);
         #[cfg(windows)]
         {
@@ -486,55 +494,91 @@ fn hide_main_under_cover(app: &AppHandle) {
     hotkeys::mark_panel_closed();
 }
 
-/// Reveal a preloaded full-screen freeze, then hide main under it.
+/// Prepare the launcher before the freeze capture.
+///
+/// If the panel is already on the desktop, keep it mapped so the freeze can
+/// include it and so cancel/finish does not make the panel "disappear". Only
+/// demote always-on-top so the fullscreen overlay can cover it. If the panel
+/// is already hidden, leave it hidden.
+fn prepare_main_for_capture(app: &AppHandle) {
+    if main_is_on_desktop(app) {
+        MAIN_KEPT_VISIBLE_FOR_SHOT.store(true, Ordering::SeqCst);
+        if let Some(main) = app.get_webview_window("main") {
+            // Demote so HWND_TOPMOST overlay wins Z-order; do not hide.
+            let _ = main.set_always_on_top(false);
+        }
+        // Panel stays open for summon-toggle state.
+        hotkeys::mark_panel_open();
+        return;
+    }
+    MAIN_KEPT_VISIBLE_FOR_SHOT.store(false, Ordering::SeqCst);
+    hide_main_for_capture(app);
+}
+
+/// After the overlay closes: restore always-on-top when we kept main visible.
+fn restore_main_after_shot(app: &AppHandle) {
+    if !MAIN_KEPT_VISIBLE_FOR_SHOT.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let always = hotkeys::panel_always_on_top(app);
+        let _ = main.set_always_on_top(always);
+        // Window was never hidden — just ensure toggle state matches reality.
+        if main.is_visible().ok().unwrap_or(false) {
+            hotkeys::mark_panel_open();
+        }
+    }
+}
+
+/// Reveal a preloaded full-screen freeze. Main is only re-hidden when it was
+/// already off-desktop (safety net); a desktop-visible panel is left mapped.
 fn present_cover_and_hide_main(
     app: &AppHandle,
     shot: &WebviewWindow,
-    monitor_index: u32,
+    bounds: CaptureBounds,
 ) -> Result<(), String> {
-    prepare_screenshot_monitor(app, monitor_index)?;
+    prepare_screenshot_bounds(app, bounds)?;
     #[cfg(windows)]
     {
         let _ = shot.set_background_color(Some(tauri::window::Color(0, 0, 0, 255)));
     }
     let _ = shot.set_always_on_top(true);
     show_overlay_topmost_noactivate(shot)?;
-    // Let DWM commit the already-loaded freeze before removing main.
+    // Let DWM commit the already-loaded freeze before adjusting main.
     dwm_flush();
-    hide_main_under_cover(app);
+    // Safety net: re-apply the same main policy decided before freeze.
+    if MAIN_KEPT_VISIBLE_FOR_SHOT.load(Ordering::SeqCst) {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.set_always_on_top(false);
+        }
+    } else {
+        hide_main_for_capture(app);
+    }
     // Claim input once, after the freeze fully covers the desktop.
     force_overlay_topmost_foreground(shot);
     let _ = shot.set_focus();
     Ok(())
 }
 
-/// Exclude the cover from GDI capture (user still sees the cover; grab sees desktop under it).
-fn prepare_cover_for_capture(shot: &WebviewWindow) {
-    set_exclude_from_capture(shot, true);
-    dwm_flush();
-    std::thread::sleep(Duration::from_millis(16));
-}
-
-fn clear_exclude_on_app_windows(app: &AppHandle, shot: Option<&WebviewWindow>) {
+/// Undo WDA exclusion on the shot overlay. Main is never excluded (hiding it
+/// before the freeze achieves the same without the WebView2 white-screen).
+fn clear_exclude_on_app_windows(shot: Option<&WebviewWindow>) {
     if let Some(shot) = shot {
         set_exclude_from_capture(shot, false);
-    }
-    if let Some(main) = app.get_webview_window("main") {
-        set_exclude_from_capture(&main, false);
     }
 }
 
 /// Capture monitor via **xcap** without mutating the active session.
-fn capture_freeze(monitor_index: u32) -> Result<capture::CapturedFrame, String> {
-    match capture::capture_monitor_index_frame(monitor_index) {
-        Ok(frame) => {
+fn capture_freeze() -> Result<(CaptureBounds, capture::CapturedFrame), String> {
+    match capture::capture_virtual_desktop_frame() {
+        Ok((bounds, frame)) => {
             if frame.path.trim().is_empty() {
                 return Err("冻结截图失败：未生成预览路径".into());
             }
-            Ok(frame)
+            Ok((bounds, frame))
         }
         Err(e) => {
-            eprintln!("[FuGuang/浮光] 冻结截图失败: {e}");
+            eprintln!("[OnePoint/一点] 冻结截图失败: {e}");
             Err(e)
         }
     }
@@ -543,10 +587,10 @@ fn capture_freeze(monitor_index: u32) -> Result<capture::CapturedFrame, String> 
 fn emit_screenshot_reset(app: &AppHandle, shot: &WebviewWindow, reset: ScreenshotReset) {
     // Emit to the screenshot window AND app-wide so the frontend never misses it.
     if let Err(e) = shot.emit("screenshot-reset", &reset) {
-        eprintln!("[FuGuang/浮光] shot.emit screenshot-reset failed: {e}");
+        eprintln!("[OnePoint/一点] shot.emit screenshot-reset failed: {e}");
     }
     if let Err(e) = app.emit("screenshot-reset", &reset) {
-        eprintln!("[FuGuang/浮光] app.emit screenshot-reset failed: {e}");
+        eprintln!("[OnePoint/一点] app.emit screenshot-reset failed: {e}");
     }
 }
 
@@ -559,7 +603,7 @@ fn inject_native_snap_layer(shot: &WebviewWindow, reset: &ScreenshotReset) {
     let snaps_json = match serde_json::to_string(&reset.snap_windows) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("[FuGuang/浮光] snap json serialize failed: {e}");
+            eprintln!("[OnePoint/一点] snap json serialize failed: {e}");
             return;
         }
     };
@@ -704,22 +748,22 @@ fn inject_native_snap_layer(shot: &WebviewWindow, reset: &ScreenshotReset) {
         paint(hit(p0.x, p0.y));
       }}
     }} catch (e) {{}}
-    console.info('[FuGuang/浮光] native snap hover paint', snaps.length);
+    console.info('[OnePoint/一点] native snap hover paint', snaps.length);
   }} catch (err) {{
-    console.error('[FuGuang/浮光] native snap inject failed', err);
+    console.error('[OnePoint/一点] native snap inject failed', err);
   }}
 }})();"#
     );
 
     if let Err(e) = shot.eval(&script) {
-        eprintln!("[FuGuang/浮光] shot.eval native snap failed: {e}");
+        eprintln!("[OnePoint/一点] shot.eval native snap failed: {e}");
     } else {
-        eprintln!("[FuGuang/浮光] native snap hover paint ok (n={n})");
+        eprintln!("[OnePoint/一点] native snap hover paint ok (n={n})");
     }
 }
 
 /// Enumerate visible top-level windows on the freeze monitor in real Z-order.
-fn collect_snap_for_monitor(bounds: CaptureBounds) -> Vec<NormRectDto> {
+fn collect_snap_for_bounds(bounds: CaptureBounds) -> Vec<NormRectDto> {
     shot::collect_snap_windows(bounds)
 }
 
@@ -758,15 +802,18 @@ pub fn start_screenshot(app: AppHandle) -> Result<(), String> {
 /// Start capture off the Windows/UI event thread so WebView image loading,
 /// paint, and the preload-ready IPC can continue while xcap encodes the frame.
 pub fn start_screenshot_background(app: &AppHandle) -> Result<(), String> {
+    if app.state::<ShotFrameCache>().matches_freeze_path(None) {
+        return Ok(());
+    }
     if SCREENSHOT_STARTING.swap(true, Ordering::AcqRel) {
         return Ok(());
     }
     let app = app.clone();
     std::thread::Builder::new()
-        .name("fugang-screenshot".to_string())
+        .name("onepoint-screenshot".to_string())
         .spawn(move || {
             if let Err(error) = start_screenshot_inner(&app) {
-                eprintln!("[FuGuang/浮光] screenshot background start failed: {error}");
+                eprintln!("[OnePoint/一点] screenshot background start failed: {error}");
             }
             SCREENSHOT_STARTING.store(false, Ordering::Release);
         })
@@ -780,42 +827,49 @@ pub fn start_screenshot_background(app: &AppHandle) -> Result<(), String> {
 pub fn start_screenshot_inner(app: &AppHandle) -> Result<(), String> {
     let _transition = lock_screenshot_transition()?;
     let t0 = std::time::Instant::now();
+    let frame_cache = app.state::<ShotFrameCache>();
+    if frame_cache.matches_freeze_path(None) {
+        eprintln!("[OnePoint/一点] screenshot already active; ignore start request");
+        return Ok(());
+    }
     // All geometry from xcap (same source as freeze + snap).
     let monitor_index = shot::index_at_cursor();
-    let monitor_bounds = shot::monitor_bounds_at_index(monitor_index)?;
-    let frame_cache = app.state::<ShotFrameCache>();
+    let virtual_bounds = shot::virtual_desktop_bounds()?;
     let mcount = monitor_count();
     let shot = app
         .get_webview_window("screenshot")
         .ok_or_else(|| "截图窗口未创建".to_string())?;
 
     // 1) Snap targets while desktop Z-order is still real.
-    let snap_windows = collect_snap_for_monitor(monitor_bounds);
+    let snap_windows = collect_snap_for_bounds(virtual_bounds);
 
-    // 2) Hide shot (if any); exclude main from capture but KEEP it painted so
-    //    the user still sees the real desktop during xcap freeze.
+    // 2) Hide shot (if any). Main: keep if already on desktop, else stay hidden.
+    //    Never WDA-exclude main (WebView2 white-screen on next show).
     let _ = shot.hide();
-    if let Some(main) = app.get_webview_window("main") {
-        set_exclude_from_capture(&main, true);
-    }
+    prepare_main_for_capture(app);
     set_exclude_from_capture(&shot, true);
     dwm_flush();
-    std::thread::sleep(Duration::from_millis(8));
+    std::thread::sleep(Duration::from_millis(16));
 
     // 3) Freeze first via xcap::Monitor. No black cover yet → no flash of emptiness.
-    let frame = match capture_freeze(monitor_index) {
+    let (captured_bounds, frame) = match capture_freeze() {
         Ok(v) => v,
         Err(e) => {
-            clear_exclude_on_app_windows(app, Some(&shot));
+            clear_exclude_on_app_windows(Some(&shot));
             abort_screenshot_restore_main_locked(app);
             return Err(e);
         }
     };
+    if captured_bounds != virtual_bounds {
+        clear_exclude_on_app_windows(Some(&shot));
+        abort_screenshot_restore_main_locked(app);
+        return Err("截图期间显示器布局发生变化，请重试".into());
+    }
     let freeze_path = frame.path.clone();
     let pixel_width = frame.pixel_width;
     let pixel_height = frame.pixel_height;
     frame_cache.commit_session(
-        monitor_bounds,
+        virtual_bounds,
         monitor_index,
         mcount,
         snap_windows.clone(),
@@ -826,8 +880,8 @@ pub fn start_screenshot_inner(app: &AppHandle) -> Result<(), String> {
     let _ = frame_cache.write_snap_sidecar();
 
     // 4) Preload the freeze while the screenshot window is still hidden.
-    if let Err(e) = prepare_screenshot_monitor(app, monitor_index) {
-        clear_exclude_on_app_windows(app, Some(&shot));
+    if let Err(e) = prepare_screenshot_bounds(app, virtual_bounds) {
+        clear_exclude_on_app_windows(Some(&shot));
         abort_screenshot_restore_main_locked(app);
         return Err(e);
     }
@@ -844,20 +898,21 @@ pub fn start_screenshot_inner(app: &AppHandle) -> Result<(), String> {
     // 5) Reveal the native-black overlay before touching the hidden WebView.
     // Hidden WebView2 eval/event dispatch can stall for hundreds of milliseconds;
     // once visible, React loads the freeze while its opaque paint guard stays up.
-    if let Err(e) = present_cover_and_hide_main(app, &shot, monitor_index) {
-        clear_exclude_on_app_windows(app, Some(&shot));
+    if let Err(e) = present_cover_and_hide_main(app, &shot, virtual_bounds) {
+        clear_exclude_on_app_windows(Some(&shot));
         abort_screenshot_restore_main_locked(app);
         return Err(e);
     }
     // Clear previous session lock so hover works again on reopen.
     // Track last pointer so inject can paint green box immediately (no wait for move).
     let _ = shot.eval(
-        r#"window.__fugangSnapLocked=false;window.__fugangSelectedSnap=null;window.__fugangLastHoverSnap=null;
+        r#"try{['fugang-native-snap','fugang-native-snap-box','fugang-native-snap-chip'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});}catch(e){}
+window.__fugangSnapLocked=false;window.__fugangSelectedSnap=null;window.__fugangLastHoverSnap=null;window.__fugangHitSnap=null;
 try{document.body&&document.body.classList.remove('shot-selected');}catch(e){}
 if(!window.__fugangTrackPtr){window.__fugangTrackPtr=function(e){window.__fugangLastX=e.clientX;window.__fugangLastY=e.clientY;};window.addEventListener('mousemove',window.__fugangTrackPtr,true);}"#,
     );
     eprintln!(
-        "[FuGuang/浮光] emit visible screenshot-reset snaps={} freeze={}",
+        "[OnePoint/一点] emit visible screenshot-reset snaps={} freeze={}",
         snap_windows.len(),
         freeze_path
     );
@@ -887,89 +942,11 @@ if(!window.__fugangTrackPtr){window.__fugangTrackPtr=function(e){window.__fugang
         inject_native_snap_layer(&shot2, &reset2);
     });
 
-    eprintln!("[FuGuang/浮光] start_screenshot done in {:?}", t0.elapsed());
-    Ok(())
-}
-
-#[tauri::command]
-pub fn switch_screenshot_monitor(
-    app: AppHandle,
-    frame_cache: State<'_, ShotFrameCache>,
-    monitor_index: u32,
-) -> Result<(), String> {
-    let _transition = lock_screenshot_transition()?;
-    let previous_session = frame_cache.session_dto();
-    let monitor_bounds = shot::monitor_bounds_at_index(monitor_index)?;
-    let shot = app
-        .get_webview_window("screenshot")
-        .ok_or_else(|| "截图窗口未创建".to_string())?;
-
-    let mcount = monitor_count();
-    let snap_windows = collect_snap_for_monitor(monitor_bounds);
-
-    // Capture destination while current cover may still sit on the previous monitor.
-    // Exclude shot so the overlay itself is not in the new freeze.
-    prepare_cover_for_capture(&shot);
-    let frame = match capture_freeze(monitor_index) {
-        Ok(v) => v,
-        Err(e) => {
-            clear_exclude_on_app_windows(&app, Some(&shot));
-            // The old frame remains valid because commit happens only after capture.
-            set_exclude_from_capture(&shot, false);
-            return Err(e);
-        }
-    };
-    let freeze_path = frame.path.clone();
-    let pixel_width = frame.pixel_width;
-    let pixel_height = frame.pixel_height;
-
-    // Jump overlay to the new monitor and re-assert topmost.
-    if let Err(e) = present_cover_and_hide_main(&app, &shot, monitor_index) {
-        clear_exclude_on_app_windows(&app, Some(&shot));
-        if previous_session.active {
-            let _ = present_cover_and_hide_main(&app, &shot, previous_session.monitor_index);
-        } else {
-            abort_screenshot_restore_main_locked(&app);
-        }
-        return Err(e);
-    }
-    set_exclude_from_capture(&shot, false);
-
-    // Only replace the old session after capture and overlay placement succeeded.
-    frame_cache.commit_session(
-        monitor_bounds,
-        monitor_index,
-        mcount,
-        snap_windows.clone(),
-        frame,
+    eprintln!(
+        "[OnePoint/一点] start_screenshot done in {:?}",
+        t0.elapsed()
     );
-    let _ = frame_cache.write_snap_sidecar();
-    let reset = ScreenshotReset {
-        monitor_index,
-        freeze_path,
-        pixel_width,
-        pixel_height,
-        monitor_count: mcount,
-        snap_windows,
-    };
-    emit_screenshot_reset(&app, &shot, reset.clone());
-    inject_native_snap_layer(&shot, &reset);
     Ok(())
-}
-
-#[tauri::command]
-pub fn list_shot_monitors(_app: AppHandle) -> Result<Vec<MonitorInfoDto>, String> {
-    // Same xcap order as freeze / cursor pick / overlay placement.
-    Ok(shot::list_monitors()?
-        .into_iter()
-        .map(|d| MonitorInfoDto {
-            index: d.index,
-            width: d.bounds.width,
-            height: d.bounds.height,
-            left: d.bounds.left,
-            top: d.bounds.top,
-        })
-        .collect())
 }
 
 #[tauri::command]
@@ -998,29 +975,35 @@ fn cancel_screenshot_if_current_locked(
 ) -> Result<(), String> {
     let frame_cache = app.state::<ShotFrameCache>();
     if !frame_cache.matches_freeze_path(freeze_path) {
-        eprintln!("[FuGuang/浮光] ignore stale screenshot close expected={freeze_path:?}");
+        eprintln!("[OnePoint/一点] ignore stale screenshot close expected={freeze_path:?}");
         return Ok(());
     }
-    eprintln!("[FuGuang/浮光] screenshot close start expected={freeze_path:?}");
+    eprintln!("[OnePoint/一点] screenshot close start expected={freeze_path:?}");
     if let Some(shot) = app.get_webview_window("screenshot") {
         set_exclude_from_capture(&shot, false);
         hide_screenshot_overlay(&shot)?;
-        eprintln!("[FuGuang/浮光] screenshot overlay hidden");
+        eprintln!("[OnePoint/一点] screenshot overlay hidden");
     }
     if !frame_cache.clear_if_freeze_path(freeze_path) {
         return Err("截图会话在关闭过程中发生变化，请重试".to_string());
     }
-    if let Some(main) = app.get_webview_window("main") {
-        set_exclude_from_capture(&main, false);
-    }
+    // If we kept main mapped during capture, restore always-on-top / toggle state.
+    restore_main_after_shot(app);
     Ok(())
 }
 
-/// If freeze/prepare/show fails: clear session, hide shot, clear WDA, and best-effort
-/// re-show `main` so the user is not left on an empty desktop.
+/// If freeze/prepare/show fails: clear session, hide shot, clear WDA.
+/// Re-show `main` only when we had hidden it for capture (panel was not already
+/// on the desktop). When main was kept visible, just restore always-on-top.
 /// Does **not** show the screenshot overlay (no broken empty freeze).
 fn abort_screenshot_restore_main_locked(app: &AppHandle) {
+    let kept_visible = MAIN_KEPT_VISIBLE_FOR_SHOT.load(Ordering::SeqCst);
     let _ = cancel_screenshot_if_current_locked(app, None);
+    // cancel may no-op when no freeze was committed yet — still restore aot.
+    if kept_visible {
+        restore_main_after_shot(app);
+        return;
+    }
     if let Some(main) = app.get_webview_window("main") {
         let always = hotkeys::panel_always_on_top(app);
         let _ = main.set_always_on_top(always);
@@ -1075,7 +1058,7 @@ pub fn crop_screenshot_region(
         .or(h)
         .ok_or_else(|| "截图参数缺失：需要 nh（或旧版 h）".to_string())?;
     eprintln!(
-        "[FuGuang/浮光] crop_screenshot_region freeze={freeze_path:?} nx={nx:.6} ny={ny:.6} nw={nw:.6} nh={nh:.6}"
+        "[OnePoint/一点] crop_screenshot_region freeze={freeze_path:?} nx={nx:.6} ny={ny:.6} nw={nw:.6} nh={nh:.6}"
     );
     let (cx, cy, cw, ch) = validate_norm_args(nx, ny, nw, nh)?;
     frame_cache.crop_normalized_for_path(freeze_path.as_deref(), cx, cy, cw, ch)
@@ -1088,7 +1071,7 @@ pub fn save_screenshot(
     dest_dir: Option<String>,
 ) -> Result<String, String> {
     let started = std::time::Instant::now();
-    eprintln!("[FuGuang/浮光] save_screenshot start temp={temp_path} dest={dest_dir:?}");
+    eprintln!("[OnePoint/一点] save_screenshot start temp={temp_path} dest={dest_dir:?}");
     let config = state
         .config
         .lock()
@@ -1097,14 +1080,14 @@ pub fn save_screenshot(
     match save::save_screenshot(&temp_path, dest_dir.as_deref(), &config) {
         Ok(path) => {
             eprintln!(
-                "[FuGuang/浮光] save_screenshot ok path={path} elapsed={:?}",
+                "[OnePoint/一点] save_screenshot ok path={path} elapsed={:?}",
                 started.elapsed()
             );
             Ok(path)
         }
         Err(error) => {
             eprintln!(
-                "[FuGuang/浮光] save_screenshot failed elapsed={:?}: {error}",
+                "[OnePoint/一点] save_screenshot failed elapsed={:?}: {error}",
                 started.elapsed()
             );
             Err(error)

@@ -1,4 +1,4 @@
-# 浮光 (FuGuang)
+# 一点 (OnePoint)
 
 Windows V1 启动器：`Ctrl+Space` 唤起 + 键位绑定直达 + 剪贴历史 + 选区截图标注 + 草稿。
 
@@ -31,7 +31,7 @@ Windows V1 启动器：`Ctrl+Space` 唤起 + 键位绑定直达 + 剪贴历史 +
 Windows 上 **`Ctrl+Space` 常被输入法占用**（切换中英文）。首次启动会提示；若唤起无效：
 
 1. 在输入法/系统设置中关闭该快捷键，或  
-2. 在浮光 **设置** 中改成其他组合（如 `Alt+Space`），或  
+2. 在一点 **设置** 中改成其他组合（如 `Alt+Space`），或
 3. 托盘 → **重新注册热键**（改键或冲突解除后）
 
 ## 安装
@@ -48,7 +48,7 @@ npm run tauri build
 产物路径：
 
 - 安装包：`src-tauri/target/release/bundle/nsis/*-setup.exe`
-- 可执行文件：`src-tauri/target/release/fugang.exe`（或产品名对应二进制）
+- 可执行文件：`src-tauri/target/release/onepoint.exe`
 
 双击 `-setup.exe` 安装（默认当前用户，无需管理员）。需要 **WebView2** 运行时（Win10/11 通常已自带）。
 
@@ -74,7 +74,9 @@ cargo test -- --nocapture
 
 ## 配置目录
 
-运行时数据：`%APPDATA%\FuGuang\`
+运行时数据：`%APPDATA%\OnePoint\`
+
+旧版本数据目录 `%APPDATA%\FuGuang\` 会在首次启动时自动迁移到新目录（不覆盖已有新文件）。
 
 | 文件 | 用途 |
 |------|------|
@@ -93,8 +95,8 @@ cargo test -- --nocapture
 
 | 项 | 值 |
 |----|-----|
-| 产品名 | 浮光 |
-| identifier | `me.vkr.fugang` |
+| 产品名 | 一点 |
+| identifier | `me.vkr.onepoint` |
 | 默认唤起 | `Ctrl+Space` |
 | 默认直达修饰键 | `Ctrl` |
 | 安装包 | NSIS（`bundle.targets: ["nsis"]`） |

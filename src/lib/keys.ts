@@ -153,7 +153,7 @@ export function isBindableKey(id: string): boolean {
 }
 
 /**
- * Map a browser KeyboardEvent to a FuGuang key-grid id (Esc, F1, A, `-`, …).
+ * Map a browser KeyboardEvent to a OnePoint key-grid id (Esc, F1, A, `-`, …).
  * Returns null when the event is not a bindable grid key.
  */
 export function eventToKeyId(e: KeyboardEvent): string | null {

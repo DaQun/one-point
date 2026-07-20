@@ -18,8 +18,8 @@
 - Hard capture order: hide windows → clear display affinity → `DwmFlush` + short sleep → GDI freeze → quality check → session store → position/show overlay → emit `screenshot-reset`.
 - No DXGI this round; no window snap; no live capture fallback; no empty `freezePath` success path.
 - Keep invoke names where possible: `start_screenshot`, `switch_screenshot_monitor`, `cancel_screenshot`, `finish_screenshot`, `crop_screenshot_region`, `save_screenshot`, `copy_image_file_to_clipboard`, `write_temp_png`. **Remove** `capture_region`.
-- Default save dir: config `screenshot_dir` or `Pictures/浮光截图`.
-- Chinese user-facing errors; log prefix `[FuGuang/浮光]`.
+- Default save dir: config `screenshot_dir` or `Pictures/一点截图`.
+- Chinese user-facing errors; log prefix `[FuGuang/一点]`.
 - TDD for Rust pure logic (`geometry`, quality heuristics, save); manual QA for GDI/UI.
 
 ---
@@ -272,9 +272,9 @@ git commit -m "feat(shot): rewrite GDI capture with quality gate"
   - `bounds() -> Option<CaptureBounds>`
   - `freeze_path() -> Option<String>`
   - `pixel_size() -> Option<(u32,u32)>`
-  - `crop_normalized(nx,ny,nw,nh) -> Result<String, String>`  
-    - **No** physical-pixel auto-detect dual path  
-    - **No** required `path` arg for crop truth  
+  - `crop_normalized(nx,ny,nw,nh) -> Result<String, String>`
+    - **No** physical-pixel auto-detect dual path
+    - **No** required `path` arg for crop truth
     - Uses `geometry::norm_to_pixel` + memory image only
 
 - [ ] **Step 1: Rewrite session + unit test with synthetic image**
@@ -444,7 +444,7 @@ git commit -m "feat(shot): rewrite screenshot commands without live fallback"
   - `invoke("cancel_screenshot")`
   - `invoke("finish_screenshot")`
   - `invoke("switch_screenshot_monitor", { monitorIndex })`
-  - `invoke("crop_screenshot_region", …)` → `string` path  
+  - `invoke("crop_screenshot_region", …)` → `string` path
     Match whatever Task 5 chose (prefer flat `{ nx, ny, nw, nh }` or `{ payload: { nx, ny, nw, nh } }` — implementer must align FE+BE in this task if needed)
   - `invoke("copy_image_file_to_clipboard", { path })`
   - `invoke("save_screenshot", { tempPath, destDir: null })`
@@ -592,7 +592,7 @@ npm run tauri dev
 | Drag select, adjust handles | |
 | Shift square select | |
 | Copy without annotate | |
-| Save without annotate (file under 浮光截图 or config dir) | |
+| Save without annotate (file under 一点截图 or config dir) | |
 | Annotate: rect, arrow, text, mosaic + undo | |
 | Annotate copy + save | |
 | Esc cancels from select/adjust/annotate | |
@@ -624,7 +624,7 @@ git commit -m "fix(shot): address manual QA findings for freeze pipeline"
 | Unit tests geometry/quality/save | 1, 2, 4 |
 | Manual black-frame QA | 9 |
 
-**Placeholder scan:** none intentional.  
+**Placeholder scan:** none intentional.
 **Type consistency:** `ShotFrameCache`, `CaptureBounds`, `CapturedFrame`, `crop_normalized(nx…)`, command names listed in Task 5.
 
 ---
@@ -635,7 +635,7 @@ Plan complete and saved to `docs/superpowers/plans/2026-07-15-screenshot-rewrite
 
 **Two execution options:**
 
-1. **Subagent-Driven (recommended)** — fresh subagent per task, review between tasks  
-2. **Inline Execution** — run tasks in this session with executing-plans checkpoints  
+1. **Subagent-Driven (recommended)** — fresh subagent per task, review between tasks
+2. **Inline Execution** — run tasks in this session with executing-plans checkpoints
 
 Which approach?

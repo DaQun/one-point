@@ -1,8 +1,8 @@
 //! Single-instance guard via `tauri-plugin-single-instance`.
 //!
 //! Second launches notify the primary instance, which shows the panel.
-//! Mutex / identity is derived from the app identifier (`me.vkr.fugang`);
-//! product design name for the lock is `FuGuang.Windows`.
+//! Mutex / identity is derived from the app identifier (`me.vkr.onepoint`);
+//! product design name for the lock is `OnePoint.Windows`.
 
 use tauri::AppHandle;
 

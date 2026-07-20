@@ -712,7 +712,7 @@ export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasPro
     } catch (error) {
       output.width = 0;
       output.height = 0;
-      console.error("[FuGuang/浮光] annotation canvas export failed", error);
+      console.error("[OnePoint/一点] annotation canvas export failed", error);
       throw new Error(errMsg(error) || "导出标注图片失败，请重试");
     }
     output.width = 0;
@@ -919,6 +919,16 @@ export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasPro
         : preview.rect
       : null;
 
+  // Mosaic frame thickness in canvas pixel space (must scale with screenshot DPI).
+  const mosaicFrameStroke = (() => {
+    if (!preview || preview.kind !== "mosaic") return LINE_WIDTH_CSS;
+    const canvas = canvasRef.current;
+    if (!canvas) return LINE_WIDTH_CSS;
+    return Math.max(2, Math.round(canvasMetrics(canvas).lineWidth * 0.9));
+  })();
+  const mosaicFrameDash = Math.max(6, mosaicFrameStroke * 3);
+  const mosaicFrameGap = Math.max(4, mosaicFrameStroke * 2);
+
   return (
     <div
       className={`annotate${inline ? " annotate--inline" : ""}`}
@@ -1052,17 +1062,46 @@ export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasPro
                   />
                   <polygon points={previewArrowHead(preview.from, preview.to, preview.lineWidth)} fill={STROKE} />
                 </>
-              ) : previewRect ? (
+              ) : preview.kind === "rect" && previewRect ? (
                 <rect
-                  x={previewRect.x + (preview.kind === "rect" ? preview.lineWidth / 2 : 0.5)}
-                  y={previewRect.y + (preview.kind === "rect" ? preview.lineWidth / 2 : 0.5)}
-                  width={Math.max(0, previewRect.w - (preview.kind === "rect" ? preview.lineWidth : 1))}
-                  height={Math.max(0, previewRect.h - (preview.kind === "rect" ? preview.lineWidth : 1))}
+                  x={previewRect.x + preview.lineWidth / 2}
+                  y={previewRect.y + preview.lineWidth / 2}
+                  width={Math.max(0, previewRect.w - preview.lineWidth)}
+                  height={Math.max(0, previewRect.h - preview.lineWidth)}
                   fill="none"
-                  stroke={preview.kind === "mosaic" ? "rgba(255,255,255,0.9)" : STROKE}
-                  strokeWidth={preview.kind === "mosaic" ? 1.5 : preview.lineWidth}
-                  strokeDasharray={preview.kind === "mosaic" ? "8 5" : undefined}
+                  stroke={STROKE}
+                  strokeWidth={preview.lineWidth}
                 />
+              ) : preview.kind === "mosaic" && previewRect ? (
+                <g className="annotate__mosaic-frame">
+                  <rect
+                    x={previewRect.x}
+                    y={previewRect.y}
+                    width={previewRect.w}
+                    height={previewRect.h}
+                    fill="rgba(255, 77, 79, 0.12)"
+                    stroke="none"
+                  />
+                  <rect
+                    x={previewRect.x + mosaicFrameStroke / 2}
+                    y={previewRect.y + mosaicFrameStroke / 2}
+                    width={Math.max(0, previewRect.w - mosaicFrameStroke)}
+                    height={Math.max(0, previewRect.h - mosaicFrameStroke)}
+                    fill="none"
+                    stroke="rgba(0, 0, 0, 0.65)"
+                    strokeWidth={mosaicFrameStroke + 2}
+                  />
+                  <rect
+                    x={previewRect.x + mosaicFrameStroke / 2}
+                    y={previewRect.y + mosaicFrameStroke / 2}
+                    width={Math.max(0, previewRect.w - mosaicFrameStroke)}
+                    height={Math.max(0, previewRect.h - mosaicFrameStroke)}
+                    fill="none"
+                    stroke={STROKE}
+                    strokeWidth={mosaicFrameStroke}
+                    strokeDasharray={`${mosaicFrameDash} ${mosaicFrameGap}`}
+                  />
+                </g>
               ) : null}
             </svg>
           ) : null}

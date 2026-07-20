@@ -1,8 +1,8 @@
 # 截图功能推倒重写设计
 
-**日期：** 2026-07-15  
-**状态：** 已批准（brainstorming）  
-**范围：** Windows V1 选区截图（半套）  
+**日期：** 2026-07-15
+**状态：** 已批准（brainstorming）
+**范围：** Windows V1 选区截图（半套）
 **动机：** 现有实现存在严重可靠性问题（黑屏 / 全黑 / 花屏）；产品流程保持不变。
 
 ---
@@ -46,7 +46,7 @@
 | 底图 | 冻结帧；选区阶段不实时 BitBlt |
 | 标注 | 仅：矩形、箭头、文字、马赛克；支持撤销一步 |
 | 复制 | 位图进系统剪贴板 |
-| 保存 | PNG 到配置 `screenshot_dir`；空则默认「图片/浮光截图」 |
+| 保存 | PNG 到配置 `screenshot_dir`；空则默认「图片/一点截图」 |
 | 结束后 | 关闭遮罩、清理会话；默认不强制弹出主面板 |
 
 交互细节：
@@ -147,7 +147,7 @@ trigger
 
 ### 4.4 `save`
 
-- `default_screenshot_dir(config)`：自定义非空路径，否则 `Pictures/浮光截图`。
+- `default_screenshot_dir(config)`：自定义非空路径，否则 `Pictures/一点截图`。
 - `save_screenshot(temp_path, dest_dir?) -> PathBuf`。
 - `copy_image_file_to_clipboard(path)`：位图进剪贴板。
 

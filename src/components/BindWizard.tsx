@@ -21,10 +21,10 @@ export interface BindWizardProps {
 }
 
 const TYPE_OPTIONS: { id: BindingType; label: string; desc: string }[] = [
-  { id: "app", label: "应用", desc: "从列表选择或指定路径" },
+  { id: "app", label: "应用", desc: "启动/切换：再按直达键可最小化" },
   { id: "folder", label: "文件夹", desc: "打开目录" },
   { id: "url", label: "网页", desc: "浏览器打开链接" },
-  { id: "action", label: "内置操作", desc: "浮光 / Windows 设置 / 系统工具" },
+  { id: "action", label: "内置操作", desc: "一点 / Windows 设置 / 系统工具" },
 ];
 
 function fileBaseName(path: string): string {
@@ -274,7 +274,8 @@ export function BindWizard({ keyId, initial, onClose, onSaved }: BindWizardProps
         </header>
 
         <form className="wizard__body" onSubmit={(e) => void handleSubmit(e)}>
-          <fieldset className="wizard__fieldset">
+          <div className="wizard__content">
+            <fieldset className="wizard__fieldset">
             <legend>类型</legend>
             <div className="wizard__type-grid">
               {TYPE_OPTIONS.map((opt) => (
@@ -571,7 +572,8 @@ export function BindWizard({ keyId, initial, onClose, onSaved }: BindWizardProps
             />
           </div>
 
-          {error ? <p className="wizard__error">{error}</p> : null}
+            {error ? <p className="wizard__error">{error}</p> : null}
+          </div>
 
           <footer className="wizard__footer">
             {initial ? (

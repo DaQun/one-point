@@ -1,6 +1,9 @@
 //! Tauri commands for Start Menu app search.
 
 use crate::app_index::{self, AppEntry};
+use crate::core::recent_io;
+use crate::AppState;
+use tauri::{AppHandle, Emitter, State};
 
 /// Search Start Menu apps. Optional `limit` (default 10, max 100).
 #[tauri::command]
@@ -24,15 +27,25 @@ pub fn get_file_icon(path: String) -> Result<String, String> {
 }
 
 /// Launch an app or shortcut path from search results.
+/// Same toggle semantics as binding launch: minimize if focused, else activate/start.
 #[tauri::command]
-pub fn launch_app_path(path: String) -> Result<(), String> {
+pub fn launch_app_path(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    name: Option<String>,
+) -> Result<(), String> {
     let path = path.trim();
     if path.is_empty() {
         return Err("路径不能为空".into());
     }
-    // Shell open handles .lnk / .exe / registered types on Windows.
-    match std::process::Command::new(path).spawn() {
-        Ok(_) => Ok(()),
-        Err(_) => open::that(path).map_err(|e| format!("无法启动: {e}")),
+    let result = crate::shell::app_toggle::launch_or_toggle(path);
+    if result.is_ok() {
+        let _ = recent_io::record_recent_launch(
+            &state,
+            recent_io::app_recent_launch(name.as_deref(), path),
+        );
+        let _ = app.emit("recent_launches_changed", ());
     }
+    result
 }

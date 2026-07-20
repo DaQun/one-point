@@ -313,7 +313,7 @@ fn hash_bytes(prefix: &[u8], data: &[u8]) -> String {
     format!("{:016x}", h.finish())
 }
 
-/// Default store directory: `%APPDATA%\FuGuang\clipboard\`.
+/// Default store directory: `%APPDATA%\OnePoint\clipboard\`.
 pub fn default_clip_dir() -> PathBuf {
     crate::core::config_io::config_dir().join("clipboard")
 }

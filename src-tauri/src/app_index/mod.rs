@@ -4,7 +4,31 @@ pub mod icon;
 pub mod scan;
 
 use std::fs;
+use std::path::Path;
 use std::sync::Mutex;
+
+pub use scan::resolve_lnk_target;
+
+/// Normalize a bound path for launch / process matching.
+/// Resolves `.lnk` targets when possible; otherwise returns the trimmed path.
+pub fn normalize_launch_path(path: &str) -> String {
+    let path = path.trim();
+    if path.is_empty() {
+        return String::new();
+    }
+    let p = Path::new(path);
+    let is_lnk = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("lnk"))
+        .unwrap_or(false);
+    if is_lnk {
+        if let Some(target) = resolve_lnk_target(p) {
+            return target;
+        }
+    }
+    path.to_string()
+}
 
 use serde::{Deserialize, Serialize};
 

@@ -1,8 +1,8 @@
-# 浮光 Windows V1 Implementation Plan
+# 一点 Windows V1 Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在 Windows 上交付浮光 V1：Ctrl+Space 启动器 + 键位绑定直达 + 剪贴历史 + 选区截图（半套）+ 草稿，本机常驻、可配置迁移。
+**Goal:** 在 Windows 上交付一点 V1：Ctrl+Space 启动器 + 键位绑定直达 + 剪贴历史 + 选区截图（半套）+ 草稿，本机常驻、可配置迁移。
 
 **Architecture:** Tauri 2 桌面壳 + React/TypeScript 前端。Rust 侧拆 `fugang-core`（绑定/配置/热键策略纯逻辑）、`fugang-shell`（单实例/托盘/热键注册/开机启动）、`fugang-clip`、`fugang-shot`；UI 只通过 Tauri commands/events 访问系统能力。内置操作统一 `execute_action(action_id)`。
 
@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- 产品显示名：**浮光**；互斥体/单实例名：`FuGuang.Windows`；配置目录：`%APPDATA%\FuGuang\`
+- 产品显示名：**一点**；互斥体/单实例名：`FuGuang.Windows`；配置目录：`%APPDATA%\FuGuang\`
 - 默认唤起键：`Ctrl+Space`；默认直达修饰键：`Ctrl`；两者均可在设置中修改
 - V1 内置 action 仅：`clipboard` | `screenshot` | `draft`
 - 绑定类型仅：`app` | `folder` | `url` | `action`
@@ -149,13 +149,13 @@ npm create tauri-app@latest . -- --template react-ts --manager npm --yes
 
 ```json
 {
-  "productName": "浮光",
+  "productName": "一点",
   "identifier": "me.vkr.fugang",
   "app": {
     "windows": [
       {
         "label": "main",
-        "title": "浮光",
+        "title": "一点",
         "width": 720,
         "height": 480,
         "resizable": false,
@@ -410,7 +410,7 @@ fn import_roundtrip_preserves_bindings() {
         path: None,
         url: Some("https://fg.vkr.me".into()),
         action: None,
-        title: "浮光".into(),
+        title: "一点".into(),
     });
     let json = export_config_json(&c).unwrap();
     let back = import_config_json(&json).unwrap();
@@ -496,10 +496,10 @@ fn url_binding_requires_http() {
 
 - [ ] **Step 2: 实现执行**
 
-- `app`: `std::process::Command::new(&path).spawn()` 或 `open::that(path)`；路径不存在返回中文错误  
-- `folder`: `open::that(path)`  
-- `url`: `open::that(url)`  
-- `action`: `app.emit("navigate", view)`  
+- `app`: `std::process::Command::new(&path).spawn()` 或 `open::that(path)`；路径不存在返回中文错误
+- `folder`: `open::that(path)`
+- `url`: `open::that(url)`
+- `action`: `app.emit("navigate", view)`
 
 依赖：`open` crate。
 
@@ -576,10 +576,10 @@ fn hide_panel(app: &AppHandle) {
 
 - [ ] **Step 4: 手动验收**
 
-1. 运行 `npm run tauri dev`  
-2. `Ctrl+Space` 显示面板  
-3. 绑定测试 URL 到 `G` 后 `Ctrl+G` 打开浏览器  
-4. 故意设冲突热键时看到中文错误  
+1. 运行 `npm run tauri dev`
+2. `Ctrl+Space` 显示面板
+3. 绑定测试 URL 到 `G` 后 `Ctrl+G` 打开浏览器
+4. 故意设冲突热键时看到中文错误
 
 - [ ] **Step 5: Commit**
 
@@ -598,8 +598,8 @@ git commit -am "feat: global hotkeys summon panel and direct bindings"
 - Modify: `tauri.conf.json` tray icon
 
 **Interfaces:**
-- Produces: 托盘菜单 — 显示面板、设置、重新注册热键、退出  
-- 单实例：第二次启动聚焦已有实例并 show panel  
+- Produces: 托盘菜单 — 显示面板、设置、重新注册热键、退出
+- 单实例：第二次启动聚焦已有实例并 show panel
 - `first_run_seen` 存在 `%APPDATA%\FuGuang\state.json`；首次显示提示条：「默认 Ctrl+Space 可能与输入法冲突，可在设置修改」
 
 - [ ] **Step 1: 实现单实例**（`tauri-plugin-single-instance` 或命名互斥体 `FuGuang.Windows`）
@@ -630,27 +630,27 @@ git commit -am "feat: tray, single instance, first-run hotkey hint"
 
 - [ ] **Step 1: KeyGrid 渲染 `KEY_LAYOUT`**
 
-- 空键：显示键名  
-- 已绑定：显示 `title` 截断  
-- 左键：有绑定则 `execute_binding`；无则打开 BindWizard  
-- 右键菜单：打开 / 重绑 / 删除  
-- 拖拽：`onDrop` → `swap_bindings(from, to)` 并刷新  
+- 空键：显示键名
+- 已绑定：显示 `title` 截断
+- 左键：有绑定则 `execute_binding`；无则打开 BindWizard
+- 右键菜单：打开 / 重绑 / 删除
+- 拖拽：`onDrop` → `swap_bindings(from, to)` 并刷新
 
 - [ ] **Step 2: BindWizard**
 
-步骤：选类型 App|Folder|Url|Action →  
-- App/Folder: `@tauri-apps/plugin-dialog` 选文件/目录  
-- Url: input  
-- Action: 三选一 剪贴/截图/草稿  
+步骤：选类型 App|Folder|Url|Action →
+- App/Folder: `@tauri-apps/plugin-dialog` 选文件/目录
+- Url: input
+- Action: 三选一 剪贴/截图/草稿
 
 确认 → `set_binding` → 关闭向导。
 
 - [ ] **Step 3: 面板快捷键**
 
-- 字母/数字：若未在输入框，执行对应绑定或打开向导  
-- `Space`：进入搜索模式（Task 7）  
-- `Esc`：搜索中则退回网格，否则 `hide_panel`  
-- `Tab`：切换 `document.documentElement` 的 `data-theme` light/dark  
+- 字母/数字：若未在输入框，执行对应绑定或打开向导
+- `Space`：进入搜索模式（Task 7）
+- `Esc`：搜索中则退回网格，否则 `hide_panel`
+- `Tab`：切换 `document.documentElement` 的 `data-theme` light/dark
 
 - [ ] **Step 4: 样式** — 深浅色、圆角卡片、无系统标题栏时自绘拖拽区（可选）
 
@@ -672,9 +672,9 @@ git commit -am "feat: launcher key grid and bind wizard"
 **Interfaces:**
 - Produces:
   - `AppEntry { name: String, path: String, keywords: String }`
-  - `scan_apps() -> Vec<AppEntry>` — 扫描  
-    `%APPDATA%\Microsoft\Windows\Start Menu\Programs`  
-    `%ProgramData%\Microsoft\Windows\Start Menu\Programs`  
+  - `scan_apps() -> Vec<AppEntry>` — 扫描
+    `%APPDATA%\Microsoft\Windows\Start Menu\Programs`
+    `%ProgramData%\Microsoft\Windows\Start Menu\Programs`
     递归 `.lnk` / `.exe`（.lnk 用简单解析或 `windows` crate；V1 可先只索引 `.lnk` 显示名 + 目标路径若可解析，否则 open lnk 路径）
   - `search_apps(query: String) -> Vec<AppEntry>` — 子串匹配 name/path；拼音首字母：V1 用静态映射常见汉字或 crate `pinyin` 对 name 生成首字母串再匹配
   - 缓存：内存 + 可选 `%APPDATA%\FuGuang\app_index.json`，启动后异步刷新
@@ -694,10 +694,10 @@ fn search_matches_substring() {
 
 - [ ] **Step 3: AppSearch UI**
 
-- 输入框 autofocus  
-- 列表展示最多 10 条  
-- `Enter` 启动第一条（或高亮条）`Command::new(path)` / `execute` app path  
-- `Esc` 回网格  
+- 输入框 autofocus
+- 列表展示最多 10 条
+- `Enter` 启动第一条（或高亮条）`Command::new(path)` / `execute` app path
+- `Esc` 回网格
 
 - [ ] **Step 4: Commit**
 
@@ -716,15 +716,15 @@ git commit -am "feat: Space app search from Start Menu index"
 
 **Interfaces:**
 - Produces:
-  - `set_launch_on_startup(enabled: bool) -> Result<(), String>` — 写  
-    `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 值名 `FuGuang`，数据为当前 exe 路径  
-  - UI：修改 summon / direct_modifier → `set_hotkeys`  
-  - 截图目录选择  
-  - clipboard_limit number  
-  - 导出：保存 JSON 到用户选择路径  
-  - 导入：读文件 → `import_config` → 重注册热键  
-  - 「重新注册热键」按钮  
-  - 冲突提示静态文案：输入法、PowerToys Run、其它启动器  
+  - `set_launch_on_startup(enabled: bool) -> Result<(), String>` — 写
+    `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 值名 `FuGuang`，数据为当前 exe 路径
+  - UI：修改 summon / direct_modifier → `set_hotkeys`
+  - 截图目录选择
+  - clipboard_limit number
+  - 导出：保存 JSON 到用户选择路径
+  - 导入：读文件 → `import_config` → 重注册热键
+  - 「重新注册热键」按钮
+  - 冲突提示静态文案：输入法、PowerToys Run、其它启动器
 
 - [ ] **Step 1: 实现 startup registry 读写（Windows `winreg` crate）**
 
@@ -792,7 +792,7 @@ git commit -am "feat: clipboard history store and watcher"
 
 **Interfaces:**
 - Produces:
-  - `paste_clip(id: String) -> Result<PasteResult, String>`  
+  - `paste_clip(id: String) -> Result<PasteResult, String>`
     `PasteResult { mode: "pasted" | "copied_only", message: String }`
   - 流程：记录当前前台 HWND → `copy_clip_to_clipboard` → 恢复前台 → `SendInput` Ctrl+V → 失败则 `copied_only` + message「已复制，请手动粘贴」
 
@@ -823,8 +823,8 @@ git commit -am "feat: clipboard panel and paste-back with fallback"
 **Interfaces:**
 - Produces:
   - `start_screenshot() -> Result<(), String>` — 显示截图窗、隐藏 main
-  - `capture_region(x, y, w, h, monitor_index) -> Result<String, String>` — 返回临时 PNG 路径  
-  - `save_screenshot(temp_path, dest_dir?) -> Result<String, String>` — 默认目录：配置 `screenshot_dir` 或 `Pictures/浮光截图`
+  - `capture_region(x, y, w, h, monitor_index) -> Result<String, String>` — 返回临时 PNG 路径
+  - `save_screenshot(temp_path, dest_dir?) -> Result<String, String>` — 默认目录：配置 `screenshot_dir` 或 `Pictures/一点截图`
   - `copy_image_file_to_clipboard(path) -> Result<(), String>`
   - `cancel_screenshot()`
 
@@ -860,11 +860,11 @@ git commit -am "feat: region screenshot copy and save"
 
 - [ ] **Step 1: Canvas 绘制**
 
-- 底图 `drawImage`  
-- 矩形：stroke  
-- 箭头：线 + 三角头  
-- 文字：点击出现 input，确定后 fillText  
-- 马赛克：选区 pixelate（取 imageData 块平均）  
+- 底图 `drawImage`
+- 矩形：stroke
+- 箭头：线 + 三角头
+- 文字：点击出现 input，确定后 fillText
+- 马赛克：选区 pixelate（取 imageData 块平均）
 
 - [ ] **Step 2: 导出 `canvas.toBlob` → 写临时文件 via command `write_temp_png(bytes)`**
 
@@ -939,12 +939,12 @@ Expected: 生成安装包于 `src-tauri/target/release/bundle/`
 
 - [ ] **Step 4: 按规格 §3.2 六条验收全部勾选**
 
-1. 默认 Ctrl+Space 呼出；可改键  
-2. 3 App + 文件夹 + 网页直达  
-3. 剪贴文本/图片搜索筛选贴回  
-4. 截图标注复制保存  
-5. 配置导出导入恢复  
-6. 托盘 + 可选开机启动，主路径无崩  
+1. 默认 Ctrl+Space 呼出；可改键
+2. 3 App + 文件夹 + 网页直达
+3. 剪贴文本/图片搜索筛选贴回
+4. 截图标注复制保存
+5. 配置导出导入恢复
+6. 托盘 + 可选开机启动，主路径无崩
 
 - [ ] **Step 5: 最终 Commit**
 
@@ -990,7 +990,7 @@ Plan complete and saved to `docs/superpowers/plans/2026-07-13-fugang-windows-v1.
 
 **两种执行方式：**
 
-1. **Subagent-Driven（推荐）** — 每任务新开子代理，任务间审查，迭代快  
-2. **Inline Execution** — 本会话按 executing-plans 连续推进，设检查点  
+1. **Subagent-Driven（推荐）** — 每任务新开子代理，任务间审查，迭代快
+2. **Inline Execution** — 本会话按 executing-plans 连续推进，设检查点
 
 你更想用哪一种？确认后从 **Task 1** 开始实现。

@@ -136,9 +136,6 @@ fn collect_snap_windows_platform(bounds: CaptureBounds) -> Vec<NormRectDto> {
         unsafe {
             GetWindowThreadProcessId(hwnd, &mut pid);
         }
-        if pid == our_pid {
-            continue;
-        }
 
         let visible = unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 };
         if !visible {
@@ -164,9 +161,18 @@ fn collect_snap_windows_platform(bounds: CaptureBounds) -> Vec<NormRectDto> {
         }
 
         let title = wide_text(hwnd, false);
-        if title.trim().is_empty() {
+        let title_trim = title.trim();
+        if title_trim.is_empty() {
             continue;
         }
+
+        // Own process: allow the main launcher ("一点") as a snap target so users
+        // can hover-select it when it is on the desktop. Skip the screenshot
+        // overlay and any other internal chrome (e.g. "一点截图").
+        if pid == our_pid && title_trim != "一点" {
+            continue;
+        }
+
         let class = wide_text(hwnd, true);
         if matches!(
             class.as_str(),
@@ -218,7 +224,7 @@ fn collect_snap_windows_platform(bounds: CaptureBounds) -> Vec<NormRectDto> {
     let windows = match xcap::Window::all() {
         Ok(w) => w,
         Err(e) => {
-            eprintln!("[FuGuang/浮光] xcap Window::all failed: {e}");
+            eprintln!("[OnePoint/一点] xcap Window::all failed: {e}");
             return Vec::new();
         }
     };
@@ -231,10 +237,6 @@ fn collect_snap_windows_platform(bounds: CaptureBounds) -> Vec<NormRectDto> {
             break;
         }
 
-        // Skip our own process (main + screenshot webviews).
-        if win.pid().ok() == Some(our_pid) {
-            continue;
-        }
         if win.is_minimized().unwrap_or(true) {
             continue;
         }
@@ -242,6 +244,10 @@ fn collect_snap_windows_platform(bounds: CaptureBounds) -> Vec<NormRectDto> {
         let title = win.title().unwrap_or_default();
         let app = win.app_name().unwrap_or_default();
         if title.trim().is_empty() && app.trim().is_empty() {
+            continue;
+        }
+        // Own process: only the main launcher is a valid snap target.
+        if win.pid().ok() == Some(our_pid) && title.trim() != "一点" {
             continue;
         }
         let app_l = app.to_ascii_lowercase();
@@ -281,7 +287,7 @@ pub fn collect_snap_windows(bounds: CaptureBounds) -> Vec<NormRectDto> {
     let out = collect_snap_windows_platform(bounds);
     for (i, r) in out.iter().take(6).enumerate() {
         eprintln!(
-            "[FuGuang/浮光] snap[{i}] x={:.3} y={:.3} w={:.3} h={:.3} area={:.3}",
+            "[OnePoint/一点] snap[{i}] x={:.3} y={:.3} w={:.3} h={:.3} area={:.3}",
             r.x,
             r.y,
             r.w,
@@ -290,7 +296,7 @@ pub fn collect_snap_windows(bounds: CaptureBounds) -> Vec<NormRectDto> {
         );
     }
     eprintln!(
-        "[FuGuang/浮光] snap_windows count={} (z-order) for monitor {}x{}@({},{})",
+        "[OnePoint/一点] snap_windows count={} (z-order) for monitor {}x{}@({},{})",
         out.len(),
         bounds.width,
         bounds.height,

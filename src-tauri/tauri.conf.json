@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "浮光",
+  "productName": "一点",
   "version": "0.1.0",
-  "identifier": "me.vkr.fugang",
+  "identifier": "me.vkr.onepoint",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "浮光",
+        "title": "一点",
         "width": 1280,
         "height": 900,
         "minWidth": 1000,
@@ -28,7 +28,7 @@
       },
       {
         "label": "screenshot",
-        "title": "浮光截图",
+        "title": "一点截图",
         "fullscreen": false,
         "transparent": false,
         "decorations": false,

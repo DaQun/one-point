@@ -1,12 +1,12 @@
 [package]
-name = "fugang"
+name = "onepoint"
 version = "0.1.0"
-description = "浮光 — Windows launcher"
+description = "一点 — Windows launcher"
 authors = ["vkr"]
 edition = "2021"
 
 [lib]
-name = "fugang_lib"
+name = "onepoint_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

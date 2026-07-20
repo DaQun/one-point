@@ -89,7 +89,7 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
   const launch = useCallback(
     async (entry: AppEntry) => {
       try {
-        await invoke("launch_app_path", { path: entry.path });
+        await invoke("launch_app_path", { path: entry.path, name: entry.name });
         // Hide panel after successful launch (same as key binding flow expectation).
         await invoke("hide_panel").catch(() => undefined);
       } catch (e) {

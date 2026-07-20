@@ -12,6 +12,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
 use crate::commands::launch_cmd;
+use crate::core::config_io;
 use crate::core::hotkey_parse::{combo_string, parse_hotkey};
 use crate::core::model::{ActionId, AppConfig, BindingType};
 use crate::AppState;
@@ -24,21 +25,16 @@ fn to_shortcut(mods: Modifiers, code: Code) -> Shortcut {
     let mods_opt = if mods.is_empty() { None } else { Some(mods) };
     Shortcut::new(mods_opt, code)
 }
-
-/// Append a line to %APPDATA%\\FuGuang\\tray-debug.log (best-effort).
+/// Append a line to the OnePoint app data debug log (best-effort).
 pub fn debug_log(msg: &str) {
     let line = format!("{:?} {}\n", std::time::SystemTime::now(), msg);
-    eprintln!("[FuGuang/浮光] {msg}");
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        let path = std::path::Path::new(&appdata)
-            .join("FuGuang")
-            .join("tray-debug.log");
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-            let _ = f.write_all(line.as_bytes());
-        }
+    eprintln!("[OnePoint/一点] {msg}");
+    let path = config_io::config_dir().join("tray-debug.log");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(line.as_bytes());
     }
 }
 
@@ -80,7 +76,7 @@ fn ensure_main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     debug_log("main missing — recreating WebviewWindow");
     let always = panel_always_on_top(app);
     let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title("浮光")
+        .title("一点")
         .inner_size(1280.0, 900.0)
         .min_inner_size(1000.0, 720.0)
         .resizable(true)
@@ -416,7 +412,7 @@ impl HotkeyManager {
     /// Unregister every shortcut owned by this app.
     pub fn unregister_all(app: &AppHandle) {
         if let Err(e) = app.global_shortcut().unregister_all() {
-            eprintln!("[FuGuang/浮光] 注销热键失败: {e}");
+            eprintln!("[OnePoint/一点] 注销热键失败: {e}");
         }
     }
 
@@ -514,7 +510,7 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut) {
         }
 
         if let Err(e) = launch_cmd::run_binding(app, binding) {
-            eprintln!("[FuGuang/浮光] 直达热键执行失败（{combo}）: {e}");
+            eprintln!("[OnePoint/一点] 直达热键执行失败（{combo}）: {e}");
         }
         return;
     }

@@ -1105,27 +1105,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fugang"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "image 0.25.10",
- "open",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-shell",
- "tauri-plugin-single-instance",
- "tempfile",
- "windows-sys 0.59.0",
- "winreg",
- "xcap",
-]
-
-[[package]]
 name = "futures-channel"
 version = "0.3.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2630,6 +2609,27 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "onepoint"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "image 0.25.10",
+ "open",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-shell",
+ "tauri-plugin-single-instance",
+ "tempfile",
+ "windows-sys 0.59.0",
+ "winreg",
+ "xcap",
+]
 
 [[package]]
 name = "open"

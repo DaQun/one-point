@@ -59,6 +59,19 @@ export interface AppConfig {
   settings: GeneralSettings;
 }
 
+export type RecentLaunchKind = "binding" | "app";
+
+export interface RecentLaunch {
+  kind: RecentLaunchKind;
+  title: string;
+  detail: string;
+  key?: string | null;
+  path?: string | null;
+  binding_type?: BindingType | null;
+  action?: ActionId | null;
+  launched_at: number;
+}
+
 /** Mirrors `AppConfig::default_v1()` on the Rust side. */
 export function defaultAppConfigV1(): AppConfig {
   return {

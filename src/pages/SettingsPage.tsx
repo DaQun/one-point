@@ -302,7 +302,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     try {
       const path = await save({
         title: "导出配置",
-        defaultPath: "fugang-config.json",
+        defaultPath: "onepoint-config.json",
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
       if (!path) {
@@ -371,6 +371,10 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     }
   };
 
+  const themeLabel = theme === "dark" ? "深色" : theme === "light" ? "浅色" : "跟随系统";
+  const startupLabel = launchOnStartup ? "已开启" : "未开启";
+  const pinLabel = panelAlwaysOnTop ? "始终置顶" : "普通窗口";
+
   if (loading) {
     return (
       <section className="settings-page">
@@ -382,11 +386,37 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   return (
     <section className="settings-page">
       <header className="settings-page__header">
-        <h2>设置</h2>
+        <div className="settings-page__title">
+          <h2>设置</h2>
+          <p>管理热键、截图、剪贴板和系统启动行为</p>
+        </div>
         <button type="button" className="settings-back" onClick={onBack}>
           返回面板
         </button>
       </header>
+
+      <div className="settings-overview" aria-label="当前设置概览">
+        <div className="settings-overview__item">
+          <span className="settings-overview__label">唤起热键</span>
+          <strong className="settings-overview__value">{summon || "-"}</strong>
+          <span className="settings-overview__note">打开或隐藏主面板</span>
+        </div>
+        <div className="settings-overview__item">
+          <span className="settings-overview__label">直达键</span>
+          <strong className="settings-overview__value">{directModifier || "-"}</strong>
+          <span className="settings-overview__note">配合键位直接启动</span>
+        </div>
+        <div className="settings-overview__item">
+          <span className="settings-overview__label">外观</span>
+          <strong className="settings-overview__value">{themeLabel}</strong>
+          <span className="settings-overview__note">当前主题策略</span>
+        </div>
+        <div className="settings-overview__item">
+          <span className="settings-overview__label">系统行为</span>
+          <strong className="settings-overview__value">{startupLabel}</strong>
+          <span className="settings-overview__note">{pinLabel}</span>
+        </div>
+      </div>
 
       {error ? (
         <p className="settings-status settings-status--error" role="alert">
@@ -513,7 +543,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             <span>面板始终置顶</span>
           </label>
           <p className="settings-hint">
-            开启后，浮光面板显示时会盖在其它窗口上方；关闭后行为与普通窗口一致
+            开启后，一点面板显示时会盖在其它窗口上方；关闭后行为与普通窗口一致
           </p>
           <label className="settings-check">
             <input
@@ -521,10 +551,10 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
               checked={launchOnStartup}
               onChange={(e) => void onToggleStartup(e.target.checked)}
             />
-            <span>开机时启动浮光</span>
+            <span>开机时启动一点</span>
           </label>
           <p className="settings-hint">
-            写入当前用户注册表 Run 项（HKCU\\…\\Run\\FuGuang）
+            写入当前用户注册表 Run 项（HKCU\\…\\Run\\OnePoint）
           </p>
         </fieldset>
 

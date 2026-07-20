@@ -4,13 +4,13 @@ use std::path::{Path, PathBuf};
 
 use crate::core::model::AppConfig;
 
-/// Default save directory: config `screenshot_dir` if set, else `Pictures/浮光截图`.
+/// Default save directory: config `screenshot_dir` if set, else `Pictures/一点截图`.
 pub fn default_screenshot_dir(config: &AppConfig) -> PathBuf {
     let custom = config.settings.screenshot_dir.trim();
     if !custom.is_empty() {
         return PathBuf::from(custom);
     }
-    pictures_dir().join("浮光截图")
+    pictures_dir().join("一点截图")
 }
 
 fn pictures_dir() -> PathBuf {
@@ -24,10 +24,10 @@ fn pictures_dir() -> PathBuf {
     if let Ok(public) = std::env::var("PUBLIC") {
         return PathBuf::from(public).join("Pictures");
     }
-    std::env::temp_dir().join("FuGuang-screenshots")
+    std::env::temp_dir().join("OnePoint-screenshots")
 }
 
-/// Copy `temp_path` into `dest_dir` (or default) as `浮光-YYYYMMDD-HHMMSS.png`.
+/// Copy `temp_path` into `dest_dir` (or default) as `一点-YYYYMMDD-HHMMSS.png`.
 /// Returns the absolute destination path.
 pub fn save_screenshot(
     temp_path: &str,
@@ -69,7 +69,7 @@ fn timestamped_name() -> String {
         };
         unsafe { GetLocalTime(&mut st) };
         return format!(
-            "浮光-{:04}{:02}{:02}-{:02}{:02}{:02}.png",
+            "一点-{:04}{:02}{:02}-{:02}{:02}{:02}.png",
             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond
         );
     }
@@ -80,7 +80,7 @@ fn timestamped_name() -> String {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        format!("浮光-{secs}.png")
+        format!("一点-{secs}.png")
     }
 }
 
@@ -88,7 +88,7 @@ fn unique_path(path: PathBuf) -> PathBuf {
     if !path.exists() {
         return path;
     }
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("浮光");
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("一点");
     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("png");
     let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
     for i in 1..1000 {
@@ -123,8 +123,8 @@ mod tests {
         let c = AppConfig::default_v1();
         let d = default_screenshot_dir(&c);
         assert!(
-            d.ends_with("浮光截图"),
-            "expected …/浮光截图, got {}",
+            d.ends_with("一点截图"),
+            "expected …/一点截图, got {}",
             d.display()
         );
     }
@@ -142,13 +142,13 @@ mod tests {
 
         let saved = save_screenshot(src.to_str().unwrap(), None, &c).unwrap();
         assert!(Path::new(&saved).is_file());
-        assert!(saved.contains("浮光"));
+        assert!(saved.contains("一点"));
     }
 
     #[test]
     fn unique_path_avoids_collision() {
         let dir = tempfile::tempdir().unwrap();
-        let p = dir.path().join("浮光-test.png");
+        let p = dir.path().join("一点-test.png");
         std::fs::File::create(&p).unwrap().write_all(b"x").unwrap();
         let u = unique_path(p.clone());
         assert_ne!(u, p);

@@ -1,4 +1,4 @@
-//! Draft cells persistence under `%APPDATA%\FuGuang\draft.json`.
+//! Draft cells persistence under `%APPDATA%\OnePoint\draft.json`.
 
 use std::fs;
 use std::path::PathBuf;
@@ -40,12 +40,12 @@ fn load_draft_inner() -> DraftData {
                 data
             }
             Err(e) => {
-                eprintln!("[FuGuang/浮光] 解析 draft.json 失败: {e}");
+                eprintln!("[OnePoint/一点] 解析 draft.json 失败: {e}");
                 DraftData::default()
             }
         },
         Err(e) => {
-            eprintln!("[FuGuang/浮光] 读取 draft.json 失败: {e}");
+            eprintln!("[OnePoint/一点] 读取 draft.json 失败: {e}");
             DraftData::default()
         }
     }

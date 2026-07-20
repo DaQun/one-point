@@ -420,6 +420,18 @@ export function KeyGrid({
                   role="menuitem"
                   onClick={() => {
                     closeMenu();
+                    void invoke("toggle_home_favorite_binding", { key: menu.keyId }).catch((e) =>
+                      report(e, "收藏到首页失败"),
+                    );
+                  }}
+                >
+                  收藏到首页
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu();
                     onOpenWizard(menu.keyId, menuBinding);
                   }}
                 >
@@ -443,7 +455,7 @@ export function KeyGrid({
                     onOpenWizard(menu.keyId, menuBinding);
                   }}
                 >
-                  浮光操作
+                  一点操作
                 </button>
                 <div className="kf-ctx__sep" />
                 <button
@@ -505,7 +517,7 @@ export function KeyGrid({
                     onOpenWizard(menu.keyId);
                   }}
                 >
-                  浮光操作
+                  一点操作
                 </button>
               </>
             )

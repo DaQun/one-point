@@ -81,12 +81,12 @@ fn watcher_loop(app: AppHandle) {
         match capture_clipboard_into_store(&runtime) {
             Ok(true) => {
                 if let Err(e) = app.emit("clipboard-updated", ()) {
-                    eprintln!("[FuGuang/浮光] emit clipboard-updated failed: {e}");
+                    eprintln!("[OnePoint/一点] emit clipboard-updated failed: {e}");
                 }
             }
             Ok(false) => {}
             Err(e) => {
-                eprintln!("[FuGuang/浮光] clipboard capture failed — 剪贴板捕获失败: {e}");
+                eprintln!("[OnePoint/一点] clipboard capture failed — 剪贴板捕获失败: {e}");
             }
         }
     }

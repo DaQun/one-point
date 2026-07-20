@@ -1,18 +1,69 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::core::model::AppConfig;
 
-/// `%APPDATA%\FuGuang` on Windows; falls back to `./FuGuang` if APPDATA is unset.
+const NEW_DIR_NAME: &str = "OnePoint";
+const LEGACY_DIR_NAME: &str = "FuGuang";
+static MIGRATION_ONCE: OnceLock<()> = OnceLock::new();
+
+/// `%APPDATA%\OnePoint` on Windows; falls back to `./OnePoint` if APPDATA is unset.
+///
+/// The first call also best-effort migrates files from the legacy `FuGuang`
+/// directory so existing user data keeps working after the rename.
 pub fn config_dir() -> PathBuf {
-    std::env::var("APPDATA")
+    let dir = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."))
-        .join("FuGuang")
+        .join(NEW_DIR_NAME);
+    MIGRATION_ONCE.get_or_init(|| {
+        let _ = migrate_legacy_dir(&dir);
+    });
+    dir
 }
 
 pub fn config_path() -> PathBuf {
     config_dir().join("config.json")
+}
+
+fn legacy_config_dir() -> PathBuf {
+    std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(LEGACY_DIR_NAME)
+}
+
+fn migrate_legacy_dir(target: &Path) -> Result<(), String> {
+    let legacy = legacy_config_dir();
+    if legacy == target || !legacy.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(target).map_err(|e| format!("创建配置目录失败: {e}"))?;
+    copy_dir_contents(&legacy, target)
+}
+
+fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
+    for entry in fs::read_dir(src).map_err(|e| format!("读取旧配置目录失败: {e}"))? {
+        let entry = entry.map_err(|e| format!("读取旧配置目录项失败: {e}"))?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        let file_type = entry
+            .file_type()
+            .map_err(|e| format!("读取旧配置项类型失败: {e}"))?;
+
+        if file_type.is_dir() {
+            fs::create_dir_all(&dst_path).map_err(|e| format!("创建迁移目录失败: {e}"))?;
+            copy_dir_contents(&src_path, &dst_path)?;
+            continue;
+        }
+
+        if dst_path.exists() {
+            continue;
+        }
+        fs::copy(&src_path, &dst_path).map_err(|e| format!("迁移旧配置失败: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Load config from disk. If missing, write `default_v1` and return it.
@@ -42,7 +93,7 @@ pub fn export_config_json(cfg: &AppConfig) -> Result<String, String> {
 pub fn import_config_json(json: &str) -> Result<AppConfig, String> {
     let cfg: AppConfig = serde_json::from_str(json).map_err(|e| format!("配置 JSON 无效: {e}"))?;
     if cfg.version < 1 {
-        return Err(format!("配置版本须 ≥ 1，当前为 {}", cfg.version));
+        return Err(format!("配置版本必须 >= 1，当前为 {}", cfg.version));
     }
     Ok(cfg)
 }
@@ -97,7 +148,7 @@ mod tests {
             path: None,
             url: Some("https://fg.vkr.me".into()),
             action: None,
-            title: "浮光".into(),
+            title: "一点".into(),
         });
         let json = export_config_json(&c).unwrap();
         let back = import_config_json(&json).unwrap();

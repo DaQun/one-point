@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { MouseEvent as ReactMouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -14,6 +15,17 @@ type View = "panel" | "settings" | "clipboard" | "screenshot" | "draft" | string
 
 interface NavigatePayload {
   view?: string;
+}
+
+function isTopbarControl(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    Boolean(
+      target.closest(
+        "button,input,textarea,select,a,[role='button'],[contenteditable='true']",
+      ),
+    )
+  );
 }
 
 function App() {
@@ -91,16 +103,25 @@ function MainApp() {
     suppressBlurHideRef.current = suppress;
   }, []);
 
+  const onTopbarMouseDown = useCallback((event: ReactMouseEvent<HTMLElement>) => {
+    if (event.button !== 0 || event.detail > 1 || isTopbarControl(event.target)) {
+      return;
+    }
+
+    event.preventDefault();
+    void invoke("drag_main_window").catch(console.error);
+  }, []);
+
   const isPanel = view === "panel";
 
   return (
     <main className={`container app-shell kf-shell${isPanel ? " kf-shell--home" : ""}`}>
-      <header className="kf-topbar">
-        <div className="kf-topbar__brand" data-tauri-drag-region>
+      <header className="kf-topbar" onMouseDown={onTopbarMouseDown}>
+        <div className="kf-topbar__brand">
           <span className="kf-topbar__logo" aria-hidden>
             F
           </span>
-          <span className="kf-topbar__name">浮光</span>
+          <span className="kf-topbar__name">一点</span>
           <span className="kf-topbar__badge">Win</span>
         </div>
 
@@ -117,22 +138,14 @@ function MainApp() {
               ⌕
             </span>
             <span className="kf-topbar__search-placeholder">
-              搜索应用、文件、网页、命令…
+              搜索应用…
             </span>
           </button>
         ) : (
-          <div className="kf-topbar__search kf-topbar__search--spacer" data-tauri-drag-region />
+          <div className="kf-topbar__search kf-topbar__search--spacer" />
         )}
 
         <div className="kf-topbar__actions">
-          <button
-            type="button"
-            className="kf-topbar__icon"
-            title="主页"
-            onClick={() => setView("panel")}
-          >
-            ▦
-          </button>
           <button
             type="button"
             className="kf-topbar__icon"
@@ -199,7 +212,6 @@ function MainApp() {
             onOpenSettings={openSettings}
             onOpenClipboard={openClipboard}
             onOpenScreenshot={openScreenshot}
-            onImportExport={openSettings}
             openSearchToken={openSearchToken}
           />
         )}

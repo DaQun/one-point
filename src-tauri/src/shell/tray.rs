@@ -1,4 +1,4 @@
-//! System tray icon and context menu for 浮光.
+//! System tray icon and context menu for 一点.
 //!
 //! IMPORTANT: The returned `TrayIcon` must be kept alive (stored in app state).
 //! Dropping it removes the tray and/or breaks click handlers on Windows.
@@ -41,7 +41,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
 
     let tray = TrayIconBuilder::with_id("main")
         .icon(icon)
-        .tooltip("浮光 — 左键打开面板")
+        .tooltip("一点 — 左键打开面板")
         .menu(&menu)
         // Left click opens panel; right click still opens the menu on Windows.
         .show_menu_on_left_click(false)
@@ -145,7 +145,7 @@ fn reregister_from_state(app: &AppHandle) {
 fn show_tray_message(app: &AppHandle, kind: MessageDialogKind, message: &str) {
     app.dialog()
         .message(message)
-        .title("浮光")
+        .title("一点")
         .kind(kind)
         .show(|_| {});
 }

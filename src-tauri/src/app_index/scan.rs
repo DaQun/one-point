@@ -106,9 +106,9 @@ fn entry_from_path(path: &Path) -> Option<AppEntry> {
     })
 }
 
-/// Minimal Shell Link local-path extraction (ANSI/Unicode LinkInfo).
-/// Returns None if the file is not a parseable shell link or has no local path.
-fn resolve_lnk_target(lnk: &Path) -> Option<String> {
+/// Resolve a `.lnk` path to its local target when possible.
+/// Public so launchers can match running processes to Start Menu shortcuts.
+pub fn resolve_lnk_target(lnk: &Path) -> Option<String> {
     let data = fs::read(lnk).ok()?;
     if data.len() < 0x4c {
         return None;

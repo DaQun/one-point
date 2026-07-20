@@ -1,5 +1,5 @@
 /**
- * Convert browser KeyboardEvent → FuGuang hotkey string (Ctrl+Space, Alt+A, …)
+ * Convert browser KeyboardEvent → OnePoint hotkey string (Ctrl+Space, Alt+A, …)
  * matching src-tauri parse_hotkey.
  */
 

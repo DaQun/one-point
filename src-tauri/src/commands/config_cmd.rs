@@ -67,18 +67,18 @@ pub fn import_config(
     HotkeyManager::register_all_or_restore(&app, &cfg, &old_config)?;
     // Keep OS Run key in sync with imported preference (best-effort).
     if let Err(e) = startup::set_launch_on_startup(cfg.settings.launch_on_startup) {
-        eprintln!("[FuGuang/浮光] 导入配置后同步开机启动失败: {e}");
+        eprintln!("[OnePoint/一点] 导入配置后同步开机启动失败: {e}");
     }
     Ok(cfg)
 }
 
-/// Read whether HKCU Run value `FuGuang` is present.
+/// Read whether HKCU Run value `OnePoint` is present.
 #[tauri::command]
 pub fn get_launch_on_startup() -> Result<bool, String> {
     startup::is_launch_on_startup()
 }
 
-/// Write/delete HKCU Run `FuGuang` and persist `settings.launch_on_startup`.
+/// Write/delete HKCU Run `OnePoint` and persist `settings.launch_on_startup`.
 #[tauri::command]
 pub fn set_launch_on_startup(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
     startup::set_launch_on_startup(enabled)?;
@@ -114,9 +114,9 @@ mod tests {
 
     #[test]
     fn json_path_allowed() {
-        assert!(ensure_json_config_path(r"C:\Users\me\浮光配置.json").is_ok());
+        assert!(ensure_json_config_path(r"C:\Users\me\一点配置.json").is_ok());
         assert!(ensure_json_config_path("export.JSON").is_ok());
-        assert!(ensure_json_config_path("/tmp/fugang-config.json").is_ok());
+        assert!(ensure_json_config_path("/tmp/onepoint-config.json").is_ok());
     }
 
     #[test]

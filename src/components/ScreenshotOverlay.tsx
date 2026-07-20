@@ -209,6 +209,25 @@ function tearDownNativeSnap() {
   }
 }
 
+function resetNativeSnapForSession() {
+  try {
+    (window as FugangSnapWindow).__fugangSnapTeardown?.();
+  } catch {
+    /* */
+  }
+  try {
+    document.getElementById("fugang-native-snap")?.remove();
+    document.getElementById("fugang-native-snap-box")?.remove();
+    document.getElementById("fugang-native-snap-chip")?.remove();
+    (window as FugangSnapWindow).__fugangSnapLocked = false;
+    (window as FugangSnapWindow).__fugangLastHoverSnap = null;
+    (window as FugangSnapWindow).__fugangHitSnap = undefined;
+    document.body.classList.remove("shot-selected");
+  } catch {
+    /* */
+  }
+}
+
 function clamp01(v: number): number {
   return Math.min(1, Math.max(0, v));
 }
@@ -519,8 +538,6 @@ export function ScreenshotOverlay() {
     canUndo: false,
     canRedo: false,
   });
-  const [selectedMonitor, setSelectedMonitor] = useState(0);
-  const [monitorCount, setMonitorCount] = useState(1);
   /** Top-level windows for hover snap (normalized, Z top → bottom). */
   const [, setSnapWindows] = useState<NormRect[]>([]);
   /** Window under cursor while hunting (select phase only). */
@@ -592,7 +609,7 @@ export function ScreenshotOverlay() {
       void getCurrentWindow()
         .setFocus()
         .catch((error) =>
-          console.error("[FuGuang/浮光] focus screenshot window failed", error),
+          console.error("[OnePoint/一点] focus screenshot window failed", error),
         );
     });
   }, []);
@@ -608,13 +625,7 @@ export function ScreenshotOverlay() {
     adjustStartRef.current = null;
     hoverSnapRef.current = null;
     pressSnapRef.current = null;
-    // Allow native hover paint again after reselect (layer may be gone; React hover still works).
-    try {
-      (window as FugangSnapWindow).__fugangSnapLocked = false;
-      document.body.classList.remove("shot-selected");
-    } catch {
-      /* */
-    }
+    resetNativeSnapForSession();
     setPhase("select");
     setDragging(false);
     setRect(null);
@@ -634,6 +645,7 @@ export function ScreenshotOverlay() {
 
   /** Full session clear when a new freeze arrives or overlay closes. */
   const clearFreezeSession = useCallback(() => {
+    resetSelectionOnly();
     setFreezePath(null);
     freezePathRef.current = null;
     setFreezeUrl(null);
@@ -645,7 +657,7 @@ export function ScreenshotOverlay() {
     setSnapWindows([]);
     hoverSnapRef.current = null;
     setHoverSnap(null);
-  }, []);
+  }, [resetSelectionOnly]);
 
   const closeOverlay = useCallback(async () => {
     const expectedFreezePath = freezePathRef.current;
@@ -666,7 +678,7 @@ export function ScreenshotOverlay() {
       );
       clearFreezeSession();
     } catch (e) {
-      console.error("[FuGuang/浮光] cancel_screenshot failed", e);
+      console.error("[OnePoint/一点] cancel_screenshot failed", e);
       setStatus(errorMessage(e, "关闭截图失败"));
       updateBusy(false);
     }
@@ -771,8 +783,6 @@ export function ScreenshotOverlay() {
         setPixelH(s.pixelHeight);
         pixelRef.current = { w: s.pixelWidth, h: s.pixelHeight };
       }
-      setSelectedMonitor(s.monitorIndex ?? 0);
-      setMonitorCount(Math.max(1, s.monitorCount ?? 1));
       // Never stomp adjust/annotate — poll used to force "select" every 200ms
       // and could leave a ghost free-rect paint race after window snap.
       setPhase((prev) => (prev === "adjust" || prev === "annotate" ? prev : "select"));
@@ -813,7 +823,7 @@ export function ScreenshotOverlay() {
       }
       return s;
     } catch (e) {
-      console.error("[FuGuang/浮光] get_shot_session failed", e);
+      console.error("[OnePoint/一点] get_shot_session failed", e);
       return null;
     }
   }, [applySession, applySnapList]);
@@ -836,8 +846,6 @@ export function ScreenshotOverlay() {
         resetToSelect();
       }
       applySnapList(p.snapWindows ?? []);
-      setSelectedMonitor(p.monitorIndex ?? 0);
-      setMonitorCount(Math.max(1, p.monitorCount ?? 1));
       if (pw > 0 && ph > 0) {
         setPixelW(pw);
         setPixelH(ph);
@@ -944,7 +952,7 @@ export function ScreenshotOverlay() {
     const pw = pixelW > 0 ? pixelW : pixelRef.current.w > 0 ? pixelRef.current.w : 1920;
     const ph = pixelH > 0 ? pixelH : pixelRef.current.h > 0 ? pixelRef.current.h : 1080;
     if (!isPaintableRect(rect, pw, ph) || rect.w < 0.02 || rect.h < 0.02) {
-      console.warn("[FuGuang/浮光] purge micro rect from state", rect, { pw, ph });
+      console.warn("[OnePoint/一点] purge micro rect from state", rect, { pw, ph });
       setRect(null);
       setDraftRect(null);
       if (phase === "adjust") setPhase("select");
@@ -974,7 +982,7 @@ export function ScreenshotOverlay() {
       );
     }
     // Flat named args for Tauri 2 IPC (matches save_screenshot pattern).
-    console.info("[FuGuang/浮光] crop args", { nx, ny, nw, nh }, {
+    console.info("[OnePoint/一点] crop args", { nx, ny, nw, nh }, {
       freezePath: expectedFreezePath,
       pixels: pixelRef.current,
     });
@@ -1099,29 +1107,6 @@ export function ScreenshotOverlay() {
     resetSelectionOnly();
   }, [resetSelectionOnly]);
 
-  const switchMonitor = useCallback(
-    async (nextIndex: number) => {
-      if (busyRef.current || monitorCount <= 1) return;
-      const idx = ((nextIndex % monitorCount) + monitorCount) % monitorCount;
-      if (idx === selectedMonitor) return;
-      updateBusy(true);
-      setStatus(null);
-      try {
-        await withTimeout(
-          invoke("switch_screenshot_monitor", { monitorIndex: idx }),
-          "切换显示器",
-        );
-        await pullSession();
-        resetToSelect();
-      } catch (e) {
-        setStatus(errorMessage(e, "切换显示器失败"));
-      } finally {
-        updateBusy(false);
-      }
-    },
-    [monitorCount, selectedMonitor, pullSession, resetToSelect, updateBusy],
-  );
-
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (
@@ -1145,24 +1130,6 @@ export function ScreenshotOverlay() {
         ev.preventDefault();
         void closeOverlay();
         return;
-      }
-
-      if ((phase === "select" || phase === "adjust") && !busy && monitorCount > 1) {
-        if (ev.key === "Tab") {
-          ev.preventDefault();
-          void switchMonitor(selectedMonitor + (ev.shiftKey ? -1 : 1));
-          return;
-        }
-        if (ev.key === "[" || ev.key === "PageUp") {
-          ev.preventDefault();
-          void switchMonitor(selectedMonitor - 1);
-          return;
-        }
-        if (ev.key === "]" || ev.key === "PageDown") {
-          ev.preventDefault();
-          void switchMonitor(selectedMonitor + 1);
-          return;
-        }
       }
 
       if (phase === "adjust" && rect && !busy) {
@@ -1225,19 +1192,7 @@ export function ScreenshotOverlay() {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [
-    closeOverlay,
-    phase,
-    busy,
-    onCopy,
-    onSave,
-    onAnnotate,
-    monitorCount,
-    selectedMonitor,
-    switchMonitor,
-    rect,
-    pixelW,
-  ]);
+  }, [closeOverlay, phase, busy, onCopy, onSave, onAnnotate, rect, pixelW]);
 
   const updateHoverSnap = useCallback((p: { x: number; y: number }) => {
     const hit = resolveSnapAt(p, snapWindowsRef.current, null);
@@ -1386,7 +1341,7 @@ export function ScreenshotOverlay() {
     const selectionPx = { w: clamped.w * pw, h: clamped.h * ph };
     // Hard reject: never put a 4×2 (or any sub-16px) rect into state.
     if (!isPaintableRect(clamped, pw, ph)) {
-      console.warn("[FuGuang/浮光] reject micro selection", {
+      console.warn("[OnePoint/一点] reject micro selection", {
         reason,
         next,
         clamped,
@@ -1407,7 +1362,7 @@ export function ScreenshotOverlay() {
     setTempPath(null);
     setPhase("adjust");
     focusScreenshotOverlay();
-    console.info("[FuGuang/浮光] selection committed", {
+    console.info("[OnePoint/一点] selection committed", {
       reason,
       w: Math.round(clamped.w * pw),
       h: Math.round(clamped.h * ph),
@@ -1737,7 +1692,7 @@ export function ScreenshotOverlay() {
               void invoke("mark_screenshot_ready", {
                 freezePath,
               }).catch((error) =>
-                console.error("[FuGuang/浮光] mark_screenshot_ready failed", error),
+                console.error("[OnePoint/一点] mark_screenshot_ready failed", error),
               );
             }
             void pullSession();
@@ -1812,41 +1767,6 @@ export function ScreenshotOverlay() {
             <div className="shot-hint">
               <span>移到窗口上出绿框 · 单击选中整窗 · 拖拽自选</span>
               <span className="shot-hint__mode">右键取消 · Esc 退出</span>
-              {monitorCount > 1 ? (
-                <span className="shot-hint__mode">
-                  屏 {selectedMonitor + 1}/{monitorCount} · Tab 切换
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-
-          {phase === "select" && monitorCount > 1 ? (
-            <div
-              className="shot-monitor-bar"
-              style={{ left: 12, top: 12 }}
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                className="shot-monitor-bar__btn"
-                disabled={busy}
-                onClick={() => void switchMonitor(selectedMonitor - 1)}
-                title="上一屏"
-              >
-                ‹
-              </button>
-              <span className="shot-monitor-bar__label">
-                {selectedMonitor + 1}/{monitorCount}
-              </span>
-              <button
-                type="button"
-                className="shot-monitor-bar__btn"
-                disabled={busy}
-                onClick={() => void switchMonitor(selectedMonitor + 1)}
-                title="下一屏"
-              >
-                ›
-              </button>
             </div>
           ) : null}
 
@@ -1921,20 +1841,6 @@ export function ScreenshotOverlay() {
                   </span>
                   <span className="shot-tb-btn__label">重选</span>
                 </button>
-                {monitorCount > 1 ? (
-                  <button
-                    type="button"
-                    className="shot-tb-btn"
-                    disabled={busy}
-                    title="切换显示器 (Tab)"
-                    onClick={() => void switchMonitor(selectedMonitor + 1)}
-                  >
-                    <span className="shot-tb-btn__icon" aria-hidden>
-                      ⧉
-                    </span>
-                    <span className="shot-tb-btn__label">切屏</span>
-                  </button>
-                ) : null}
                 <span className="shot-toolbar__sep" aria-hidden />
                 <button
                   type="button"

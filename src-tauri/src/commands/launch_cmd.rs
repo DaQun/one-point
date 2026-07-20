@@ -1,8 +1,10 @@
 use std::process::Command;
 
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::core::model::{ActionId, Binding, BindingType};
+use crate::core::recent_io;
+use crate::shell::app_toggle;
 use crate::shell::hotkeys;
 use crate::AppState;
 
@@ -34,7 +36,10 @@ fn action_open_target(action: &ActionId) -> Option<&'static str> {
         ActionId::SettingsApps => Some("ms-settings:appsfeatures"),
         ActionId::SettingsAbout => Some("ms-settings:about"),
         ActionId::SettingsUpdate => Some("ms-settings:windowsupdate"),
-        ActionId::SettingsPower => Some("ms-settings:powersleep"),
+        // `ms-settings:powersleep` is documented, but some Windows builds return
+        // a system "File system error" dialog for that page. Classic Power Options
+        // is less pretty but far more reliable as a launcher target.
+        ActionId::SettingsPower => Some("powercfg.cpl"),
         ActionId::SettingsPersonalization => Some("ms-settings:personalization"),
         ActionId::SettingsPrivacy => Some("ms-settings:privacy"),
         ActionId::SettingsTime => Some("ms-settings:dateandtime"),
@@ -63,14 +68,9 @@ fn open_target(target: &str) -> Result<(), String> {
 }
 
 fn launch_app(path: &str) -> Result<(), String> {
-    if !std::path::Path::new(path).exists() {
-        return Err(format!("路径不存在: {path}"));
-    }
-    // Prefer process spawn for executables; fall back to shell open.
-    match Command::new(path).spawn() {
-        Ok(_) => Ok(()),
-        Err(_) => open_target(path),
-    }
+    // Toggle if already running (foreground → minimize; background → activate).
+    // Falls back to spawn / shell-open when no matching process window exists.
+    app_toggle::launch_or_toggle(path)
 }
 
 /// Run a binding (app / folder / url / action). Used by commands and hotkeys.
@@ -87,6 +87,13 @@ pub fn run_binding(app: &AppHandle, binding: &Binding) -> Result<(), String> {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "路径不能为空".to_string())?;
             launch_app(path)?;
+            if let Some(state) = app.try_state::<AppState>() {
+                let _ = recent_io::record_recent_launch(
+                    &state,
+                    recent_io::binding_recent_launch(binding),
+                );
+                let _ = app.emit("recent_launches_changed", ());
+            }
             hotkeys::hide_panel(app);
             Ok(())
         }
@@ -101,6 +108,13 @@ pub fn run_binding(app: &AppHandle, binding: &Binding) -> Result<(), String> {
                 return Err(format!("路径不存在: {path}"));
             }
             open_target(path)?;
+            if let Some(state) = app.try_state::<AppState>() {
+                let _ = recent_io::record_recent_launch(
+                    &state,
+                    recent_io::binding_recent_launch(binding),
+                );
+                let _ = app.emit("recent_launches_changed", ());
+            }
             hotkeys::hide_panel(app);
             Ok(())
         }
@@ -112,6 +126,13 @@ pub fn run_binding(app: &AppHandle, binding: &Binding) -> Result<(), String> {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "URL 不能为空".to_string())?;
             open_target(url)?;
+            if let Some(state) = app.try_state::<AppState>() {
+                let _ = recent_io::record_recent_launch(
+                    &state,
+                    recent_io::binding_recent_launch(binding),
+                );
+                let _ = app.emit("recent_launches_changed", ());
+            }
             hotkeys::hide_panel(app);
             Ok(())
         }
@@ -120,7 +141,17 @@ pub fn run_binding(app: &AppHandle, binding: &Binding) -> Result<(), String> {
                 .action
                 .as_ref()
                 .ok_or_else(|| "内置操作不能为空".to_string())?;
-            execute_action_inner(app, action)
+            let result = execute_action_inner(app, action);
+            if result.is_ok() {
+                if let Some(state) = app.try_state::<AppState>() {
+                    let _ = recent_io::record_recent_launch(
+                        &state,
+                        recent_io::binding_recent_launch(binding),
+                    );
+                    let _ = app.emit("recent_launches_changed", ());
+                }
+            }
+            result
         }
     }
 }

@@ -15,13 +15,13 @@ export interface ActionOption {
 }
 
 export const ACTION_GROUPS: { id: ActionGroupId; label: string }[] = [
-  { id: "fugang", label: "浮光" },
+  { id: "fugang", label: "一点" },
   { id: "settings", label: "Windows 设置" },
   { id: "system", label: "系统工具" },
 ];
 
 export const ACTION_OPTIONS: readonly ActionOption[] = [
-  // 浮光
+  // 一点
   { id: "clipboard", label: "剪贴历史", group: "fugang", glyph: "📋" },
   { id: "screenshot", label: "截图", group: "fugang", glyph: "📷" },
   { id: "draft", label: "草稿", group: "fugang", glyph: "Aa" },
@@ -99,7 +99,7 @@ export const ACTION_OPTIONS: readonly ActionOption[] = [
   {
     id: "settings_power",
     label: "电源和睡眠",
-    desc: "ms-settings:powersleep",
+    desc: "powercfg.cpl",
     group: "settings",
     glyph: "🔋",
   },
