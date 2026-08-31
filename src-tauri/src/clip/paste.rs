@@ -87,6 +87,19 @@ fn paste_to_previous_app_win(our_hwnd: Option<isize>) -> PasteResult {
     // Brief settle so the target app accepts input.
     thread::sleep(Duration::from_millis(40));
 
+    // Verify the target really took foreground before sending keystrokes; retry once,
+    // otherwise report copied_only instead of pasting into the wrong window.
+    unsafe {
+        if GetForegroundWindow() != hwnd {
+            thread::sleep(Duration::from_millis(60));
+            let _ = force_foreground(hwnd);
+            thread::sleep(Duration::from_millis(40));
+            if GetForegroundWindow() != hwnd {
+                return PasteResult::copied_only();
+            }
+        }
+    }
+
     if send_ctrl_v() {
         PasteResult::pasted()
     } else {

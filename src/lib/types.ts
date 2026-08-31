@@ -53,6 +53,10 @@ export interface GeneralSettings {
   search_scan_dirs?: string[];
   /** Hide panel when it loses focus. Default true. */
   hide_on_blur?: boolean;
+  /** Process exe names whose clipboard changes are not recorded. */
+  clipboard_ignore_apps?: string[];
+  /** "auto" pastes back to the previous app; "copy_only" only updates the clipboard. */
+  clipboard_paste_mode?: string;
 }
 
 export interface AppConfig {
@@ -93,6 +97,19 @@ export function defaultAppConfigV1(): AppConfig {
       panel_always_on_top: true,
       search_scan_dirs: [],
       hide_on_blur: true,
+      clipboard_ignore_apps: [
+        "1password.exe",
+        "bitwarden.exe",
+        "keepass.exe",
+        "keepassxc.exe",
+        "lastpass.exe",
+        "enpass.exe",
+        "dashlane.exe",
+        "mstsc.exe",
+        "msrdc.exe",
+        "rustdesk.exe",
+      ],
+      clipboard_paste_mode: "auto",
     },
   };
 }

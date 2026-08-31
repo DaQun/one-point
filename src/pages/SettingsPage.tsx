@@ -30,6 +30,14 @@ function errMsg(e: unknown): string {
   return String(e);
 }
 
+/** Parse the ignore-list textarea: one exe name per line. */
+function parseIgnoreApps(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
 export function SettingsPage({
   onBack,
   onSuppressBlurHideChange,
@@ -45,6 +53,8 @@ export function SettingsPage({
   const [panelAlwaysOnTop, setPanelAlwaysOnTop] = useState(true);
   const [searchScanDirs, setSearchScanDirs] = useState<string[]>([]);
   const [hideOnBlur, setHideOnBlur] = useState(true);
+  const [clipboardIgnoreApps, setClipboardIgnoreApps] = useState("");
+  const [clipboardPasteMode, setClipboardPasteMode] = useState("auto");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -67,6 +77,8 @@ export function SettingsPage({
       setPanelAlwaysOnTop(cfg.settings.panel_always_on_top !== false);
       setSearchScanDirs(cfg.settings.search_scan_dirs ?? []);
       setHideOnBlur(cfg.settings.hide_on_blur !== false);
+      setClipboardIgnoreApps((cfg.settings.clipboard_ignore_apps ?? []).join("\n"));
+      setClipboardPasteMode(cfg.settings.clipboard_paste_mode || "auto");
       // Prefer live registry value when available; fall back to config.
       try {
         const reg = await invoke<boolean>("get_launch_on_startup");
@@ -95,6 +107,8 @@ export function SettingsPage({
       panel_always_on_top?: boolean;
       search_scan_dirs?: string[];
       hide_on_blur?: boolean;
+      clipboard_ignore_apps?: string[];
+      clipboard_paste_mode?: string;
     }) => {
       const updated: AppConfig = {
         ...config,
@@ -111,6 +125,9 @@ export function SettingsPage({
           panel_always_on_top: next.panel_always_on_top ?? panelAlwaysOnTop,
           search_scan_dirs: next.search_scan_dirs ?? searchScanDirs,
           hide_on_blur: next.hide_on_blur ?? hideOnBlur,
+          clipboard_ignore_apps:
+            next.clipboard_ignore_apps ?? parseIgnoreApps(clipboardIgnoreApps),
+          clipboard_paste_mode: next.clipboard_paste_mode ?? clipboardPasteMode,
         },
       };
       await invoke("save_config", { config: updated });
@@ -124,7 +141,7 @@ export function SettingsPage({
         }
       }
     },
-    [config, theme, screenshotDir, clipboardLimit, launchOnStartup, panelAlwaysOnTop, searchScanDirs, hideOnBlur],
+    [config, theme, screenshotDir, clipboardLimit, launchOnStartup, panelAlwaysOnTop, searchScanDirs, hideOnBlur, clipboardIgnoreApps, clipboardPasteMode],
   );
 
   const applyHotkeys = useCallback(
@@ -323,6 +340,28 @@ export function SettingsPage({
     }
   };
 
+  const onPasteModeChange = async (mode: string) => {
+    setError(null);
+    setClipboardPasteMode(mode);
+    try {
+      await persistGeneral({ clipboard_paste_mode: mode });
+      setStatus(mode === "copy_only" ? "已切换为仅复制" : "已切换为自动贴回");
+    } catch (e) {
+      setError(errMsg(e));
+      setClipboardPasteMode(mode === "copy_only" ? "auto" : "copy_only");
+    }
+  };
+
+  const onIgnoreAppsBlur = async () => {
+    setError(null);
+    try {
+      await persistGeneral({ clipboard_ignore_apps: parseIgnoreApps(clipboardIgnoreApps) });
+      setStatus("剪贴忽略名单已保存");
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+
   const onToggleStartup = async (checked: boolean) => {
     setBusy(true);
     setError(null);
@@ -425,6 +464,8 @@ export function SettingsPage({
       setPanelAlwaysOnTop(cfg.settings.panel_always_on_top !== false);
       setSearchScanDirs(cfg.settings.search_scan_dirs ?? []);
       setHideOnBlur(cfg.settings.hide_on_blur !== false);
+      setClipboardIgnoreApps((cfg.settings.clipboard_ignore_apps ?? []).join("\n"));
+      setClipboardPasteMode(cfg.settings.clipboard_paste_mode || "auto");
       onHideOnBlurChange?.(cfg.settings.hide_on_blur !== false);
       applyTheme(cfg.theme || "system");
       try {
@@ -639,6 +680,35 @@ export function SettingsPage({
               onChange={(e) => setClipboardLimit(Number(e.target.value))}
               onBlur={() => void onClipboardLimitBlur()}
             />
+          </div>
+          <div className="settings-field">
+            <label htmlFor="clip-paste-mode">贴回策略</label>
+            <select
+              id="clip-paste-mode"
+              value={clipboardPasteMode}
+              onChange={(e) => void onPasteModeChange(e.target.value)}
+            >
+              <option value="auto">自动贴回前台应用</option>
+              <option value="copy_only">仅复制到剪贴板</option>
+            </select>
+            <p className="settings-hint">
+              贴回失败较多时可切换为「仅复制」，再手动 Ctrl+V
+            </p>
+          </div>
+          <div className="settings-field">
+            <label htmlFor="clip-ignore">剪贴忽略名单</label>
+            <textarea
+              id="clip-ignore"
+              rows={4}
+              value={clipboardIgnoreApps}
+              onChange={(e) => setClipboardIgnoreApps(e.target.value)}
+              onBlur={() => void onIgnoreAppsBlur()}
+              placeholder={"每行一个进程名，如：\n1password.exe\nmstsc.exe"}
+              spellCheck={false}
+            />
+            <p className="settings-hint">
+              这些程序处于前台时的复制不会进入剪贴历史（密码管理器、远程桌面等）
+            </p>
           </div>
         </fieldset>
 

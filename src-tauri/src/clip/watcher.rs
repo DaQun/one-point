@@ -69,11 +69,25 @@ fn watcher_loop(app: AppHandle) {
             continue;
         }
 
-        // Keep limit in sync with config when possible.
+        // Keep limit in sync with config when possible, and read the ignore list.
+        let mut ignore_apps: Vec<String> = Vec::new();
         if let Some(app_state) = app.try_state::<AppState>() {
             if let Ok(cfg) = app_state.config.lock() {
+                ignore_apps = cfg.settings.clipboard_ignore_apps.clone();
                 if let Ok(mut store) = runtime.store.lock() {
                     store.set_limit(cfg.settings.clipboard_limit as usize);
+                }
+            }
+        }
+
+        // Skip clipboard changes originating from ignored apps (password managers, RDP).
+        if !ignore_apps.is_empty() {
+            if let Some(name) = foreground_process_name() {
+                if ignore_apps
+                    .iter()
+                    .any(|a| a.trim().eq_ignore_ascii_case(&name))
+                {
+                    continue;
                 }
             }
         }
@@ -138,6 +152,54 @@ fn clipboard_sequence_number() -> u32 {
     {
         0
     }
+}
+
+/// Lowercase exe file name of the process owning the foreground window.
+#[cfg(windows)]
+pub fn foreground_process_name() -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId,
+    };
+
+    // SAFETY: standard foreground-window → pid → image path query; handle closed on all paths.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 {
+            return None;
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 260];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        let name = path.rsplit(['\\', '/']).next()?.to_ascii_lowercase();
+        if name.is_empty() {
+            None
+        } else {
+            Some(name)
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn foreground_process_name() -> Option<String> {
+    None
 }
 
 fn read_text() -> Option<String> {

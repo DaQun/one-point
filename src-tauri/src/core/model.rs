@@ -109,6 +109,29 @@ fn default_true() -> bool {
     true
 }
 
+/// Default clipboard ignore list: password managers and remote desktop clients.
+fn default_clipboard_ignore_apps() -> Vec<String> {
+    [
+        "1password.exe",
+        "bitwarden.exe",
+        "keepass.exe",
+        "keepassxc.exe",
+        "lastpass.exe",
+        "enpass.exe",
+        "dashlane.exe",
+        "mstsc.exe",
+        "msrdc.exe",
+        "rustdesk.exe",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+fn default_clipboard_paste_mode() -> String {
+    "auto".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GeneralSettings {
     pub clipboard_limit: u32,
@@ -123,6 +146,12 @@ pub struct GeneralSettings {
     /// Hide the panel when it loses focus (with a short debounce).
     #[serde(default = "default_true")]
     pub hide_on_blur: bool,
+    /// Process exe names (e.g. "keepass.exe") whose clipboard changes are not recorded.
+    #[serde(default = "default_clipboard_ignore_apps")]
+    pub clipboard_ignore_apps: Vec<String>,
+    /// "auto" = write clipboard then paste into previous app; "copy_only" = write clipboard only.
+    #[serde(default = "default_clipboard_paste_mode")]
+    pub clipboard_paste_mode: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -151,6 +180,8 @@ impl AppConfig {
                 panel_always_on_top: true,
                 search_scan_dirs: vec![],
                 hide_on_blur: true,
+                clipboard_ignore_apps: default_clipboard_ignore_apps(),
+                clipboard_paste_mode: default_clipboard_paste_mode(),
             },
         }
     }

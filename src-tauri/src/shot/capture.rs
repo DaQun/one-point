@@ -385,7 +385,8 @@ pub fn write_temp_png(bytes: &[u8]) -> Result<String, String> {
 /// Heuristic: pure black / nearly flat frames are failed captures.
 pub(crate) fn looks_like_failed_capture(avg: u64, min_v: u8, max_v: u8) -> bool {
     let range = max_v.saturating_sub(min_v);
-    range < 8 || (max_v < 120 && range < 40) || (avg > 250 && range < 8)
+    let _ = avg;
+    range < 8 || (max_v < 120 && range < 40)
 }
 
 fn sample_luma_stats(pixels: &[u8]) -> (u64, u8, u8) {

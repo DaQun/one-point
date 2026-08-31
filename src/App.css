@@ -1066,6 +1066,11 @@ html.shot-root #root {
   color: var(--fg);
 }
 
+.clipboard-panel:focus,
+.clipboard-panel:focus-visible {
+  outline: none;
+}
+
 .clipboard-panel__header {
   display: flex;
   align-items: center;
@@ -1228,6 +1233,7 @@ html.shot-root #root {
 
 .clipboard-item-wrap {
   display: flex;
+  flex-direction: column;
   align-items: stretch;
   gap: 0;
   min-height: 64px;
@@ -1237,6 +1243,32 @@ html.shot-root #root {
   box-shadow: var(--shadow);
   overflow: hidden;
   flex-shrink: 0;
+}
+
+.clipboard-item-wrap.is-selected {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent), var(--shadow);
+}
+
+.clipboard-item-main {
+  display: flex;
+  align-items: stretch;
+  min-height: 64px;
+}
+
+.clipboard-thumb-hit {
+  flex-shrink: 0;
+  display: flex !important;
+  align-items: center !important;
+  padding: 0.55rem 0 0.55rem 0.65rem !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  cursor: zoom-in;
+}
+
+.clipboard-thumb-hit + .clipboard-item {
+  padding-left: 0.5rem !important;
 }
 
 .clipboard-item {
@@ -1396,6 +1428,117 @@ html.shot-root #root {
   color: var(--fg-muted);
   text-align: center;
   flex-shrink: 0;
+}
+
+/* Keyboard selection (launcher-style ↑↓ navigation) */
+.clipboard-item__num {
+  min-width: 1.15em;
+  padding: 0.02em 0.28em;
+  border-radius: 5px;
+  background: var(--bg-muted);
+  border: 1px solid var(--cell-border);
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-align: center;
+  color: var(--fg-muted);
+}
+
+.clipboard-item-wrap.is-selected .clipboard-item__num {
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+/* Per-item action buttons (text transform / copy file / reveal) */
+.clipboard-item__btns {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  align-content: center;
+}
+
+.clipboard-act {
+  padding: 0.25em 0.45em !important;
+  min-width: 2em !important;
+  font-size: 0.8em !important;
+  font-weight: 700;
+  box-shadow: none !important;
+  border: none !important;
+  background: transparent !important;
+  color: var(--fg-muted) !important;
+}
+
+.clipboard-act:hover {
+  background: var(--bg-muted) !important;
+  color: var(--accent) !important;
+}
+
+.clipboard-act.is-on {
+  color: var(--accent) !important;
+}
+
+/* Inline transform toolbar below a text item */
+.clipboard-transforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.35rem 0.6rem 0.45rem;
+  border-top: 1px dashed var(--cell-border);
+  background: var(--bg-elevated);
+}
+
+.clipboard-transforms__btn {
+  padding: 0.18em 0.55em !important;
+  font-size: 0.74rem !important;
+  font-weight: 600 !important;
+  border-radius: 6px !important;
+  border: 1px solid var(--cell-border) !important;
+  background: var(--bg-muted) !important;
+  color: var(--fg) !important;
+  box-shadow: none !important;
+}
+
+.clipboard-transforms__btn:hover {
+  border-color: var(--accent-border) !important;
+  color: var(--accent) !important;
+}
+
+/* Full-size image preview overlay */
+.clipboard-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: rgba(10, 14, 20, 0.72);
+  backdrop-filter: blur(3px);
+  cursor: zoom-out;
+}
+
+.clipboard-lightbox img {
+  max-width: 92%;
+  max-height: 84%;
+  object-fit: contain;
+  border-radius: 10px;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.45);
+  cursor: default;
+}
+
+.clipboard-lightbox__hint {
+  margin: 0;
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.settings-field textarea {
+  font-family: inherit;
+  font-size: 0.9em;
+  line-height: 1.45;
+  resize: vertical;
+  color: var(--fg);
 }
 
 /* —— draft panel —— */
@@ -1614,6 +1757,7 @@ html.shot-root #root {
 
 .settings-field input[type="text"],
 .settings-field input[type="number"],
+.settings-field textarea,
 .settings-field select {
   width: 100%;
   max-width: 100%;
@@ -3730,6 +3874,7 @@ body.is-key-dragging * {
 
 .settings-field input[type="text"],
 .settings-field input[type="number"],
+.settings-field textarea,
 .settings-field select {
   min-height: 2.4rem;
   padding: 0.48em 0.72em;
@@ -3741,6 +3886,7 @@ body.is-key-dragging * {
 
 .settings-field input[type="text"]:focus,
 .settings-field input[type="number"]:focus,
+.settings-field textarea:focus,
 .settings-field select:focus {
   border-color: var(--accent);
   background: #fff;
@@ -3918,6 +4064,7 @@ body.is-key-dragging * {
 :root[data-theme="dark"] .settings-check,
 :root[data-theme="dark"] .settings-field input[type="text"],
 :root[data-theme="dark"] .settings-field input[type="number"],
+:root[data-theme="dark"] .settings-field textarea,
 :root[data-theme="dark"] .settings-field select,
 :root[data-theme="dark"] .hotkey-capture,
 :root[data-theme="dark"] .settings-row button,

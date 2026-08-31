@@ -8,6 +8,7 @@ use crate::clip::paste::{self, PasteResult};
 use crate::clip::store::{ClipItem, ClipKind};
 use crate::clip::watcher::{self, ClipRuntime};
 use crate::shell::hotkeys;
+use crate::AppState;
 
 #[tauri::command]
 pub fn list_clips(
@@ -71,7 +72,7 @@ pub fn copy_clip_to_clipboard(runtime: State<'_, ClipRuntime>, id: String) -> Re
 }
 
 /// Copy item to system clipboard, hide panel, restore previous app, SendInput Ctrl+V.
-/// On paste failure still returns Ok with `mode: "copied_only"`.
+/// In "copy_only" mode (or on paste failure) returns Ok with `mode: "copied_only"`.
 #[tauri::command]
 pub fn paste_clip(
     app: AppHandle,
@@ -81,14 +82,89 @@ pub fn paste_clip(
     // 1) Put content on system clipboard first (hard failure → Err).
     write_clip_to_system(&runtime, &id)?;
 
-    // 2) Capture our HWND so paste logic can skip our window in Z-order.
+    // 2) Copy-only strategy: keep the panel open and stop after the clipboard write.
+    if let Some(app_state) = app.try_state::<AppState>() {
+        if let Ok(cfg) = app_state.config.lock() {
+            if cfg.settings.clipboard_paste_mode == "copy_only" {
+                return Ok(PasteResult::copied_only());
+            }
+        }
+    }
+
+    // 3) Capture our HWND so paste logic can skip our window in Z-order.
     let our_hwnd = main_window_hwnd(&app);
 
-    // 3) Hide launcher so the previous app can take focus.
+    // 4) Hide launcher so the previous app can take focus.
     hotkeys::hide_panel(&app);
 
-    // 4) Activate previous HWND + Ctrl+V; fallback message when input fails.
+    // 5) Activate previous HWND + Ctrl+V; fallback message when input fails.
     Ok(paste::paste_to_previous_app(our_hwnd))
+}
+
+/// Copy the item's underlying file(s) as a file list (CF_HDROP): image → its PNG
+/// file, file → its paths. Panel stays open; use for "copy as file".
+#[tauri::command]
+pub fn copy_clip_files(runtime: State<'_, ClipRuntime>, id: String) -> Result<(), String> {
+    let item = {
+        let store = runtime
+            .store
+            .lock()
+            .map_err(|e| format!("剪贴锁失败: {e}"))?;
+        store
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| format!("未找到剪贴项: {id}"))?
+    };
+    let paths: Vec<String> = match item.kind {
+        ClipKind::Image => vec![item
+            .image_path
+            .ok_or_else(|| "图片路径为空".to_string())?],
+        ClipKind::File => item
+            .file_paths
+            .filter(|p| !p.is_empty())
+            .ok_or_else(|| "文件列表为空".to_string())?,
+        ClipKind::Text => return Err("文本条目无文件可复制".into()),
+    };
+    watcher::set_clipboard_files(&paths)?;
+    runtime.set_ignore_next();
+    Ok(())
+}
+
+/// Write arbitrary text to the system clipboard (used by text transforms).
+#[tauri::command]
+pub fn copy_text_to_clipboard(
+    runtime: State<'_, ClipRuntime>,
+    text: String,
+) -> Result<(), String> {
+    if text.is_empty() {
+        return Err("内容为空".into());
+    }
+    watcher::set_clipboard_text(&text)?;
+    runtime.set_ignore_next();
+    Ok(())
+}
+
+/// Reveal a path in Windows Explorer (`explorer /select,`).
+#[tauri::command]
+pub fn reveal_in_explorer(path: String) -> Result<(), String> {
+    let p = path.trim();
+    if p.is_empty() {
+        return Err("路径为空".into());
+    }
+    #[cfg(windows)]
+    {
+        // No shell involved: explorer receives /select,<path> as one argument.
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{p}"))
+            .spawn()
+            .map_err(|e| format!("打开资源管理器失败: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = p;
+        Err("仅支持 Windows".into())
+    }
 }
 
 fn write_clip_to_system(runtime: &ClipRuntime, id: &str) -> Result<(), String> {
