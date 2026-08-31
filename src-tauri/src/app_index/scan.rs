@@ -1,4 +1,4 @@
-//! Scan Windows Start Menu Programs for `.lnk` / `.exe` entries.
+//! Scan Start Menu, Desktop, Store shortcuts, App Paths, and custom dirs.
 
 use std::collections::HashSet;
 use std::fs;
@@ -6,16 +6,32 @@ use std::path::{Path, PathBuf};
 
 use super::{build_keywords, AppEntry};
 
-/// Recursively scan Start Menu Programs roots for launchable entries.
-pub fn scan_apps() -> Vec<AppEntry> {
+const START_MENU_MAX_DEPTH: u32 = 12;
+const DESKTOP_MAX_DEPTH: u32 = 2;
+const STORE_MAX_DEPTH: u32 = 5;
+const CUSTOM_MAX_DEPTH: u32 = 3;
+
+/// Recursively scan launchable `.lnk` / `.exe` entries from built-in + extra roots.
+pub fn scan_apps(extra_dirs: &[String]) -> Vec<AppEntry> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
 
     for root in start_menu_roots() {
-        if !root.is_dir() {
-            continue;
+        walk_dir(&root, &mut seen, &mut out, 0, START_MENU_MAX_DEPTH);
+    }
+    for root in desktop_roots() {
+        walk_dir(&root, &mut seen, &mut out, 0, DESKTOP_MAX_DEPTH);
+    }
+    for root in store_shortcut_roots() {
+        walk_dir(&root, &mut seen, &mut out, 0, STORE_MAX_DEPTH);
+    }
+    scan_app_paths(&mut seen, &mut out);
+
+    for raw in extra_dirs {
+        let path = PathBuf::from(raw.trim());
+        if path.is_dir() {
+            walk_dir(&path, &mut seen, &mut out, 0, CUSTOM_MAX_DEPTH);
         }
-        walk_dir(&root, &mut seen, &mut out);
     }
 
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
@@ -45,7 +61,53 @@ fn start_menu_roots() -> Vec<PathBuf> {
     roots
 }
 
-fn walk_dir(dir: &Path, seen: &mut HashSet<String>, out: &mut Vec<AppEntry>) {
+fn desktop_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        roots.push(PathBuf::from(profile).join("Desktop"));
+    }
+    if let Ok(public) = std::env::var("PUBLIC") {
+        roots.push(PathBuf::from(public).join("Desktop"));
+    }
+    roots
+}
+
+/// UWP / Store app shortcuts created by Windows.
+fn store_shortcut_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        roots.push(
+            PathBuf::from(local)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Application Shortcuts"),
+        );
+    }
+    roots
+}
+
+fn skip_dir_name(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "node_modules"
+            | ".git"
+            | "windows"
+            | "$recycle.bin"
+            | "system volume information"
+            | "windowsapps"
+    )
+}
+
+fn walk_dir(
+    dir: &Path,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<AppEntry>,
+    depth: u32,
+    max_depth: u32,
+) {
+    if !dir.is_dir() {
+        return;
+    }
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
         Err(_) => return,
@@ -54,16 +116,27 @@ fn walk_dir(dir: &Path, seen: &mut HashSet<String>, out: &mut Vec<AppEntry>) {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            // Skip installer/uninstaller-ish noise folders lightly by name later if needed.
-            walk_dir(&path, seen, out);
+            if depth >= max_depth {
+                continue;
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if skip_dir_name(&name) {
+                continue;
+            }
+            walk_dir(&path, seen, out, depth + 1, max_depth);
             continue;
         }
         if let Some(app) = entry_from_path(&path) {
-            let key = format!("{}|{}", app.name.to_lowercase(), app.path.to_lowercase());
-            if seen.insert(key) {
-                out.push(app);
-            }
+            push_unique(app, seen, out);
         }
+    }
+}
+
+fn push_unique(app: AppEntry, seen: &mut HashSet<String>, out: &mut Vec<AppEntry>) {
+    let key = format!("{}|{}", app.name.to_lowercase(), app.path.to_lowercase());
+    if seen.insert(key) {
+        out.push(app);
     }
 }
 
@@ -83,27 +156,61 @@ fn entry_from_path(path: &Path) -> Option<AppEntry> {
         .unwrap_or("Unknown")
         .to_string();
 
-    // Skip common uninstall shortcuts.
     let lower = name.to_lowercase();
     if lower.contains("uninstall") || lower.contains("卸载") || lower.starts_with("unins") {
         return None;
     }
 
-    // Prefer resolved .lnk target when possible; otherwise keep the .lnk path
-    // (Windows shell open handles shortcuts).
     let launch_path = if ext == "lnk" {
         resolve_lnk_target(path).unwrap_or_else(|| path.to_string_lossy().into_owned())
     } else {
         path.to_string_lossy().into_owned()
     };
 
-    let keywords = build_keywords(&name);
-
     Some(AppEntry {
+        keywords: build_keywords(&name),
         name,
         path: launch_path,
-        keywords,
     })
+}
+
+fn scan_app_paths(seen: &mut HashSet<String>, out: &mut Vec<AppEntry>) {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
+        use winreg::RegKey;
+
+        const SUBKEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths";
+        for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+            let root = RegKey::predef(hive);
+            let Ok(key) = root.open_subkey_with_flags(SUBKEY, KEY_READ) else {
+                continue;
+            };
+            for name in key.enum_keys().flatten() {
+                let Ok(sub) = key.open_subkey_with_flags(&name, KEY_READ) else {
+                    continue;
+                };
+                let Ok(raw) = sub.get_value::<String, _>("") else {
+                    continue;
+                };
+                let trimmed = raw.trim().trim_matches('"').trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let path = PathBuf::from(trimmed);
+                if !path.exists() {
+                    continue;
+                }
+                if let Some(app) = entry_from_path(&path) {
+                    push_unique(app, seen, out);
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (seen, out);
+    }
 }
 
 /// Resolve a `.lnk` path to its local target when possible.
@@ -210,7 +317,19 @@ mod tests {
     #[test]
     fn start_menu_roots_nonempty_on_windows() {
         let roots = start_menu_roots();
-        // On CI/dev Windows APPDATA/ProgramData should exist.
         assert!(!roots.is_empty() || cfg!(not(windows)));
+    }
+
+    #[test]
+    fn extra_dir_picks_up_exe() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("HelloSearchApp.exe");
+        fs::write(&exe, b"fake").expect("write");
+        let apps = scan_apps(&[dir.path().to_string_lossy().into_owned()]);
+        assert!(
+            apps.iter().any(|a| a.name == "HelloSearchApp"),
+            "got {:?}",
+            apps.iter().map(|a| &a.name).collect::<Vec<_>>()
+        );
     }
 }

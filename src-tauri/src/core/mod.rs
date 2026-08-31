@@ -1,3 +1,4 @@
+pub mod actions;
 pub mod config_io;
 pub mod expr;
 pub mod favorite_io;

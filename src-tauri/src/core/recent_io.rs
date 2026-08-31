@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::core::config_io::config_dir;
+use crate::core::actions;
 use crate::core::model::{
-    ActionId, Binding, BindingType, RecentLaunch, RecentLaunchKind, RecentLaunchStore,
+    Binding, BindingType, RecentLaunch, RecentLaunchKind, RecentLaunchStore,
 };
 use crate::AppState;
 
@@ -77,7 +78,7 @@ pub fn binding_recent_launch(binding: &Binding) -> RecentLaunch {
         BindingType::Action => binding
             .action
             .as_ref()
-            .map(action_label)
+            .map(|id| actions::label(id).to_string())
             .unwrap_or_else(|| "内置操作".to_string()),
     };
 
@@ -115,35 +116,6 @@ pub fn app_recent_launch(name: Option<&str>, path: &str) -> RecentLaunch {
         binding_type: None,
         action: None,
         launched_at: now_ms(),
-    }
-}
-
-fn action_label(action: &ActionId) -> String {
-    match action {
-        ActionId::Clipboard => "剪贴板".to_string(),
-        ActionId::Screenshot => "截图".to_string(),
-        ActionId::Draft => "草稿".to_string(),
-        ActionId::SettingsHome => "设置首页".to_string(),
-        ActionId::SettingsNetwork => "网络设置".to_string(),
-        ActionId::SettingsWifi => "Wi-Fi".to_string(),
-        ActionId::SettingsEthernet => "以太网".to_string(),
-        ActionId::SettingsBluetooth => "蓝牙".to_string(),
-        ActionId::SettingsDisplay => "显示".to_string(),
-        ActionId::SettingsSound => "声音".to_string(),
-        ActionId::SettingsApps => "应用".to_string(),
-        ActionId::SettingsAbout => "关于".to_string(),
-        ActionId::SettingsUpdate => "更新".to_string(),
-        ActionId::SettingsPower => "电源".to_string(),
-        ActionId::SettingsPersonalization => "个性化".to_string(),
-        ActionId::SettingsPrivacy => "隐私".to_string(),
-        ActionId::SettingsTime => "时间".to_string(),
-        ActionId::SettingsStorage => "存储".to_string(),
-        ActionId::TaskManager => "任务管理器".to_string(),
-        ActionId::RecycleBin => "回收站".to_string(),
-        ActionId::Calculator => "计算器".to_string(),
-        ActionId::Notepad => "记事本".to_string(),
-        ActionId::ControlPanel => "控制面板".to_string(),
-        ActionId::Explorer => "资源管理器".to_string(),
     }
 }
 

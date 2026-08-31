@@ -138,7 +138,7 @@ function MainApp() {
               ⌕
             </span>
             <span className="kf-topbar__search-placeholder">
-              搜索应用…
+              搜索应用、键位、剪贴…
             </span>
           </button>
         ) : (

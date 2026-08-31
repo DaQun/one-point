@@ -30,13 +30,14 @@ function errMsg(e: unknown): string {
 
 export function SettingsPage({ onBack }: SettingsPageProps) {
   const [config, setConfig] = useState<AppConfig>(defaultAppConfigV1);
-  const [summon, setSummon] = useState("Ctrl+Space");
+  const [summon, setSummon] = useState("Alt+Space");
   const [directModifier, setDirectModifier] = useState("Ctrl");
   const [theme, setTheme] = useState("system");
   const [screenshotDir, setScreenshotDir] = useState("");
   const [clipboardLimit, setClipboardLimit] = useState(100);
   const [launchOnStartup, setLaunchOnStartup] = useState(false);
   const [panelAlwaysOnTop, setPanelAlwaysOnTop] = useState(true);
+  const [searchScanDirs, setSearchScanDirs] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -57,6 +58,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       setScreenshotDir(cfg.settings.screenshot_dir ?? "");
       setClipboardLimit(cfg.settings.clipboard_limit ?? 100);
       setPanelAlwaysOnTop(cfg.settings.panel_always_on_top !== false);
+      setSearchScanDirs(cfg.settings.search_scan_dirs ?? []);
       // Prefer live registry value when available; fall back to config.
       try {
         const reg = await invoke<boolean>("get_launch_on_startup");
@@ -83,6 +85,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       clipboard_limit?: number;
       launch_on_startup?: boolean;
       panel_always_on_top?: boolean;
+      search_scan_dirs?: string[];
     }) => {
       const updated: AppConfig = {
         ...config,
@@ -97,6 +100,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           clipboard_limit: next.clipboard_limit ?? clipboardLimit,
           launch_on_startup: next.launch_on_startup ?? launchOnStartup,
           panel_always_on_top: next.panel_always_on_top ?? panelAlwaysOnTop,
+          search_scan_dirs: next.search_scan_dirs ?? searchScanDirs,
         },
       };
       await invoke("save_config", { config: updated });
@@ -110,7 +114,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         }
       }
     },
-    [config, theme, screenshotDir, clipboardLimit, launchOnStartup, panelAlwaysOnTop],
+    [config, theme, screenshotDir, clipboardLimit, launchOnStartup, panelAlwaysOnTop, searchScanDirs],
   );
 
   const applyHotkeys = useCallback(
@@ -248,6 +252,46 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     }
   };
 
+  const persistScanDirs = async (next: string[]) => {
+    setSearchScanDirs(next);
+    await persistGeneral({ search_scan_dirs: next });
+    try {
+      await invoke("refresh_app_index");
+    } catch {
+      /* index refresh is best-effort */
+    }
+  };
+
+  const onAddScanDir = async () => {
+    setError(null);
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "选择要扫描的应用目录",
+      });
+      if (typeof selected !== "string") return;
+      if (searchScanDirs.some((d) => d.toLowerCase() === selected.toLowerCase())) {
+        setStatus("该目录已在列表中");
+        return;
+      }
+      await persistScanDirs([...searchScanDirs, selected]);
+      setStatus("已添加扫描目录并刷新索引");
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+
+  const onRemoveScanDir = async (dir: string) => {
+    setError(null);
+    try {
+      await persistScanDirs(searchScanDirs.filter((d) => d !== dir));
+      setStatus("已移除扫描目录并刷新索引");
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+
   const onClipboardLimitBlur = async () => {
     setError(null);
     const limit = Math.max(1, Math.min(10000, Math.floor(Number(clipboardLimit) || 100)));
@@ -343,9 +387,15 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       setClipboardLimit(cfg.settings.clipboard_limit ?? 100);
       setLaunchOnStartup(cfg.settings.launch_on_startup);
       setPanelAlwaysOnTop(cfg.settings.panel_always_on_top !== false);
+      setSearchScanDirs(cfg.settings.search_scan_dirs ?? []);
       applyTheme(cfg.theme || "system");
       try {
         await invoke("apply_panel_always_on_top");
+      } catch {
+        /* ignore */
+      }
+      try {
+        await invoke("refresh_app_index");
       } catch {
         /* ignore */
       }
@@ -446,7 +496,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
               {capturing === "summon" ? "请按下组合键…（Esc 取消）" : summon || "点击后按下组合键"}
             </button>
             <p className="settings-hint">
-              点击后录制：例如按住 <kbd>Ctrl</kbd> 再按 <kbd>Space</kbd>（不要手动输入文字）
+              点击后录制：例如按住 <kbd>Alt</kbd> 再按 <kbd>Space</kbd>（不要手动输入文字）
             </p>
           </div>
           <div className="settings-field">
@@ -515,6 +565,28 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
               />
               <button type="button" onClick={() => void onPickScreenshotDir()}>
                 浏览…
+              </button>
+            </div>
+          </div>
+          <div className="settings-field">
+            <label>额外扫描目录</label>
+            {searchScanDirs.length === 0 ? (
+              <p className="settings-hint">默认扫描开始菜单、桌面和商店应用快捷方式</p>
+            ) : (
+              <ul className="settings-dir-list">
+                {searchScanDirs.map((dir) => (
+                  <li key={dir} className="settings-dir-list__item">
+                    <span title={dir}>{dir}</span>
+                    <button type="button" onClick={() => void onRemoveScanDir(dir)}>
+                      移除
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="settings-actions">
+              <button type="button" onClick={() => void onAddScanDir()}>
+                添加目录…
               </button>
             </div>
           </div>

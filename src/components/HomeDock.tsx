@@ -398,7 +398,7 @@ export function HomeDock({
 
       <footer className="kf-dock__footer">
         <span className="kf-dock__hint">
-          按 <kbd>Space</kbd> 唤起搜索
+          按 <kbd>Space</kbd> 搜索应用、键位、剪贴
         </span>
         <div className="kf-dock__footer-actions">
           <button type="button" className="kf-icon-btn" title="搜索" onClick={() => onOpenSearch?.()}>

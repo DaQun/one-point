@@ -156,6 +156,8 @@ pub fn run() {
             commands::state_cmd::get_first_run_seen,
             commands::state_cmd::set_first_run_seen,
             commands::app_index_cmd::search_apps,
+            commands::app_index_cmd::unified_search,
+            commands::app_index_cmd::execute_search_hit,
             commands::app_index_cmd::refresh_app_index,
             commands::app_index_cmd::get_file_icon,
             commands::app_index_cmd::launch_app_path,

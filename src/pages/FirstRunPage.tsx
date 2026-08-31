@@ -1,4 +1,4 @@
-/** First-run banner: Ctrl+Space may conflict with IME. */
+/** First-run banner: Alt+Space may conflict with the window system menu / PowerToys. */
 
 export interface FirstRunBannerProps {
   onDismiss: () => void;
@@ -9,7 +9,7 @@ export function FirstRunBanner({ onDismiss, onOpenSettings }: FirstRunBannerProp
   return (
     <div className="first-run-banner" role="status">
       <p className="first-run-banner__text">
-        默认 Ctrl+Space 可能与输入法冲突，可在设置修改
+        默认 Alt+Space 唤起。若与窗口菜单或 PowerToys 冲突，可在设置修改
       </p>
       <div className="first-run-banner__actions">
         {onOpenSettings ? (

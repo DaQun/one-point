@@ -866,7 +866,7 @@ html.shot-root #root {
   flex-direction: column;
   gap: 0.25rem;
   overflow-y: auto;
-  max-height: min(52vh, 420px);
+  max-height: min(58vh, 480px);
 }
 
 .app-search-item {
@@ -934,6 +934,31 @@ html.shot-root #root {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.app-search-item-kind {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  padding: 0.12rem 0.4rem;
+  border-radius: 999px;
+  background: var(--bg-muted);
+  color: var(--fg-muted);
+  letter-spacing: 0.02em;
+}
+
+.app-search-item-kind--favorite {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.app-search-item-kind--recent {
+  color: var(--accent, #2563eb);
+  background: var(--accent-soft);
+}
+
+.app-search-item-kind--clip {
+  color: #0f766e;
+  background: rgba(13, 148, 136, 0.14);
 }
 
 /* —— clipboard panel —— */
@@ -1573,6 +1598,30 @@ html.shot-root #root {
   flex-shrink: 0;
   padding: 0.45em 0.75em;
   font-size: 0.9em;
+}
+
+.settings-dir-list {
+  list-style: none;
+  margin: 0 0 0.4rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.settings-dir-list__item {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  font-size: 0.85rem;
+}
+
+.settings-dir-list__item span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .settings-actions {

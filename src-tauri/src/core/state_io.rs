@@ -11,7 +11,7 @@ use crate::core::config_io::config_dir;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub struct AppUiState {
-    /// When true, the first-run Ctrl+Space / IME hint has been dismissed.
+    /// When true, the first-run hotkey hint has been dismissed.
     #[serde(default)]
     pub first_run_seen: bool,
 }

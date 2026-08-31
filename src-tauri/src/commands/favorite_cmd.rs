@@ -104,6 +104,14 @@ pub fn launch_home_favorite(
     state: State<'_, AppState>,
     item: RecentLaunch,
 ) -> Result<(), String> {
+    launch_recent_item(&app, &state, item)
+}
+
+pub(crate) fn launch_recent_item(
+    app: &AppHandle,
+    state: &AppState,
+    item: RecentLaunch,
+) -> Result<(), String> {
     if item.kind == RecentLaunchKind::Binding {
         if let Some(key) = item.key.as_deref() {
             let current = {
@@ -111,7 +119,7 @@ pub fn launch_home_favorite(
                 guard.binding_for_key(key).cloned()
             };
             if let Some(binding) = current {
-                return launch_cmd::run_binding(&app, &binding);
+                return launch_cmd::run_binding(app, &binding);
             }
         }
     }
@@ -125,7 +133,7 @@ pub fn launch_home_favorite(
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "应用路径为空".to_string())?;
             crate::shell::app_toggle::launch_or_toggle(path)?;
-            record_recent(&app, &state, item);
+            record_recent(app, state, item);
             Ok(())
         }
         RecentLaunchKind::Binding => match item.binding_type {
@@ -138,7 +146,7 @@ pub fn launch_home_favorite(
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| "路径为空".to_string())?;
                 crate::shell::app_toggle::launch_or_toggle(path)?;
-                record_recent(&app, &state, item);
+                record_recent(app, state, item);
                 Ok(())
             }
             Some(BindingType::Folder) => {
@@ -150,7 +158,7 @@ pub fn launch_home_favorite(
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| "路径为空".to_string())?;
                 open_target(path)?;
-                record_recent(&app, &state, item);
+                record_recent(app, state, item);
                 Ok(())
             }
             Some(BindingType::Url) => {
@@ -159,16 +167,15 @@ pub fn launch_home_favorite(
                     return Err("URL 为空".into());
                 }
                 open::that(url).map_err(|e| format!("无法打开: {e}"))?;
-                record_recent(&app, &state, item);
+                record_recent(app, state, item);
                 Ok(())
             }
             Some(BindingType::Action) => {
                 let action: ActionId = item
                     .action
-                    .clone()
                     .ok_or_else(|| "内置操作为空".to_string())?;
                 launch_cmd::execute_action(app.clone(), action)?;
-                record_recent(&app, &state, item);
+                record_recent(app, state, item);
                 Ok(())
             }
             None => Err("收藏项类型无效".into()),

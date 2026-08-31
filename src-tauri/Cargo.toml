@@ -41,6 +41,7 @@ windows-sys = { version = "0.59", features = [
 ] }
 # Cross-platform screen/window capture (Windows: DXGI via xcap).
 xcap = "0.4"
+pinyin = "0.10"
 
 [dev-dependencies]
 tempfile = "3"

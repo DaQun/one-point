@@ -6,12 +6,29 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { actionGlyph } from "../lib/actions";
 import { loadAppIconSrc } from "../lib/appIcons";
+import type { ActionId, BindingType } from "../lib/types";
 
 export interface AppEntry {
   name: string;
   path: string;
   keywords: string;
+}
+
+export type SearchKind = "app" | "binding" | "favorite" | "recent" | "action" | "clip";
+
+export interface SearchHit {
+  kind: SearchKind;
+  title: string;
+  subtitle: string;
+  score?: number;
+  path?: string | null;
+  key?: string | null;
+  action?: ActionId | null;
+  clip_id?: string | null;
+  url?: string | null;
+  binding_type?: BindingType | null;
 }
 
 export interface AppSearchProps {
@@ -21,9 +38,47 @@ export interface AppSearchProps {
   onError?: (message: string) => void;
 }
 
+const KIND_LABEL: Record<SearchKind, string> = {
+  app: "应用",
+  binding: "键位",
+  favorite: "收藏",
+  recent: "最近",
+  action: "操作",
+  clip: "剪贴",
+};
+
+function hitKey(hit: SearchHit, index: number): string {
+  return [
+    hit.kind,
+    hit.clip_id ?? "",
+    hit.key ?? "",
+    hit.action ?? "",
+    hit.path ?? "",
+    hit.url ?? "",
+    String(index),
+  ].join("|");
+}
+
+function iconPathForHit(hit: SearchHit): string | null {
+  const path = hit.path?.trim();
+  if (!path) return null;
+  if (hit.kind === "clip") return null;
+  if (hit.binding_type === "url" || hit.binding_type === "action") return null;
+  return path;
+}
+
+function fallbackGlyph(hit: SearchHit): string {
+  if (hit.kind === "clip") return "Aa";
+  if (hit.action) return actionGlyph(hit.action);
+  if (hit.binding_type === "folder") return "📁";
+  if (hit.binding_type === "url") return "🔗";
+  const ch = hit.title.trim().charAt(0);
+  return ch ? ch.toUpperCase() : "?";
+}
+
 export function AppSearch({ onBack, onError }: AppSearchProps) {
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<AppEntry[]>([]);
+  const [results, setResults] = useState<SearchHit[]>([]);
   const [highlight, setHighlight] = useState(0);
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState<string | null>(null);
@@ -36,8 +91,8 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
   const runSearch = useCallback(
     async (q: string) => {
       try {
-        const list = await invoke<AppEntry[]>("search_apps", { query: q });
-        setResults(list);
+        const list = await invoke<SearchHit[]>("unified_search", { query: q, limit: 24 });
+        setResults(Array.isArray(list) ? list : []);
         setHighlight(0);
         setStatus(null);
       } catch (e) {
@@ -51,7 +106,6 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
     [onError],
   );
 
-  // Browse list from memory/disk; after index refresh, re-search with current query.
   useEffect(() => {
     void runSearch("");
     void invoke<number>("refresh_app_index")
@@ -75,10 +129,12 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
 
   useEffect(() => {
     let cancelled = false;
-    for (const app of results) {
-      void loadAppIconSrc(app.path).then((src) => {
+    for (const hit of results) {
+      const path = iconPathForHit(hit);
+      if (!path) continue;
+      void loadAppIconSrc(path).then((src) => {
         if (cancelled || !src) return;
-        setIconSrc((prev) => (prev[app.path] ? prev : { ...prev, [app.path]: src }));
+        setIconSrc((prev) => (prev[path] ? prev : { ...prev, [path]: src }));
       });
     }
     return () => {
@@ -86,12 +142,14 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
     };
   }, [results]);
 
-  const launch = useCallback(
-    async (entry: AppEntry) => {
+  const activate = useCallback(
+    async (hit: SearchHit) => {
       try {
-        await invoke("launch_app_path", { path: entry.path, name: entry.name });
-        // Hide panel after successful launch (same as key binding flow expectation).
-        await invoke("hide_panel").catch(() => undefined);
+        if (hit.kind === "clip" && hit.clip_id) {
+          await invoke("paste_clip", { id: hit.clip_id });
+          return;
+        }
+        await invoke("execute_search_hit", { hit });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         setStatus(msg);
@@ -121,9 +179,13 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
     if (e.key === "Enter") {
       e.preventDefault();
       const target = results[highlight] ?? results[0];
-      if (target) void launch(target);
+      if (target) void activate(target);
     }
   };
+
+  const emptyHint = query.trim()
+    ? "无匹配结果"
+    : "暂无最近或收藏 — 启动应用、按键或点星标后会显示在这里，也可以直接输入搜索";
 
   return (
     <div className="app-search-shell" data-mode="search">
@@ -132,12 +194,12 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
           ref={inputRef}
           type="search"
           className="app-search-input"
-          placeholder="搜索应用…"
+          placeholder="搜索应用、键位、操作、剪贴…"
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onKeyDown}
-          aria-label="应用搜索"
+          aria-label="统一搜索"
           aria-controls="app-search-results"
           aria-autocomplete="list"
         />
@@ -153,45 +215,51 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
       ) : null}
 
       {loading && results.length === 0 ? (
-        <p className="app-search-hint">正在索引开始菜单…</p>
+        <p className="app-search-hint">正在建立索引…</p>
       ) : results.length === 0 ? (
-        <p className="app-search-hint">无匹配应用</p>
+        <p className="app-search-hint">{emptyHint}</p>
       ) : (
         <ul id="app-search-results" className="app-search-list" role="listbox">
-          {results.map((app, i) => (
-            <li key={`${app.path}-${app.name}`}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={i === highlight}
-                className={
-                  i === highlight ? "app-search-item app-search-item--active" : "app-search-item"
-                }
-                onMouseEnter={() => setHighlight(i)}
-                onClick={() => void launch(app)}
-              >
-                <span className="app-search-item-icon" aria-hidden>
-                  {iconSrc[app.path] ? (
-                    <img src={iconSrc[app.path]} alt="" />
-                  ) : (
-                    <span className="app-search-item-icon-fallback">
-                      {(app.name[0] || "?").toUpperCase()}
-                    </span>
-                  )}
-                </span>
-                <span className="app-search-item-text">
-                  <span className="app-search-item-name">{app.name}</span>
-                  <span className="app-search-item-path" title={app.path}>
-                    {app.path}
+          {results.map((hit, i) => {
+            const path = iconPathForHit(hit);
+            const icon = path ? iconSrc[path] : null;
+            return (
+              <li key={hitKey(hit, i)}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={i === highlight}
+                  className={
+                    i === highlight ? "app-search-item app-search-item--active" : "app-search-item"
+                  }
+                  onMouseEnter={() => setHighlight(i)}
+                  onClick={() => void activate(hit)}
+                >
+                  <span className="app-search-item-icon" aria-hidden>
+                    {icon ? (
+                      <img src={icon} alt="" />
+                    ) : (
+                      <span className="app-search-item-icon-fallback">{fallbackGlyph(hit)}</span>
+                    )}
                   </span>
-                </span>
-              </button>
-            </li>
-          ))}
+                  <span className="app-search-item-text">
+                    <span className="app-search-item-name">{hit.title}</span>
+                    <span className="app-search-item-path" title={hit.subtitle}>
+                      {hit.subtitle}
+                    </span>
+                  </span>
+                  <span className={`app-search-item-kind app-search-item-kind--${hit.kind}`}>
+                    {KIND_LABEL[hit.kind]}
+                    {hit.kind === "binding" && hit.key ? ` ${hit.key}` : ""}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
 
-      <p className="app-search-hint">↑↓ 选择 · Enter 启动 · Esc 返回网格</p>
+      <p className="app-search-hint">↑↓ 选择 · Enter 打开 · Esc 返回网格</p>
     </div>
   );
 }

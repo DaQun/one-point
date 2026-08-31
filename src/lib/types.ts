@@ -49,6 +49,8 @@ export interface GeneralSettings {
   launch_on_startup: boolean;
   /** Panel stays above other windows while visible. Default true. */
   panel_always_on_top?: boolean;
+  /** Extra folders scanned for .lnk / .exe in unified search. */
+  search_scan_dirs?: string[];
 }
 
 export interface AppConfig {
@@ -77,7 +79,7 @@ export function defaultAppConfigV1(): AppConfig {
   return {
     version: 1,
     hotkeys: {
-      summon: "Ctrl+Space",
+      summon: "Alt+Space",
       direct_modifier: "Ctrl",
     },
     theme: "system",
@@ -87,6 +89,7 @@ export function defaultAppConfigV1(): AppConfig {
       screenshot_dir: "",
       launch_on_startup: false,
       panel_always_on_top: true,
+      search_scan_dirs: [],
     },
   };
 }

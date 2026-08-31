@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum BindingType {
     App,
@@ -9,7 +9,7 @@ pub enum BindingType {
     Action,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionId {
     // —— 一点内置 UI ——
@@ -117,6 +117,9 @@ pub struct GeneralSettings {
     /// When true, launcher panel stays above other windows while visible.
     #[serde(default = "default_true")]
     pub panel_always_on_top: bool,
+    /// Extra directories to scan for `.lnk` / `.exe` (in addition to Start Menu / Desktop / Store).
+    #[serde(default)]
+    pub search_scan_dirs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -133,7 +136,7 @@ impl AppConfig {
         Self {
             version: 1,
             hotkeys: HotkeySettings {
-                summon: "Ctrl+Space".into(),
+                summon: "Alt+Space".into(),
                 direct_modifier: "Ctrl".into(),
             },
             theme: "system".into(),
@@ -143,6 +146,7 @@ impl AppConfig {
                 screenshot_dir: String::new(),
                 launch_on_startup: false,
                 panel_always_on_top: true,
+                search_scan_dirs: vec![],
             },
         }
     }
@@ -249,9 +253,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_summon_is_ctrl_space() {
+    fn default_summon_is_alt_space() {
         let c = AppConfig::default_v1();
-        assert_eq!(c.hotkeys.summon, "Ctrl+Space");
+        assert_eq!(c.hotkeys.summon, "Alt+Space");
         assert_eq!(c.hotkeys.direct_modifier, "Ctrl");
         assert_eq!(c.settings.clipboard_limit, 100);
     }
