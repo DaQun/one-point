@@ -152,6 +152,9 @@ pub struct GeneralSettings {
     /// "auto" = write clipboard then paste into previous app; "copy_only" = write clipboard only.
     #[serde(default = "default_clipboard_paste_mode")]
     pub clipboard_paste_mode: String,
+    /// Check the update feed for a newer version at startup.
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -159,6 +162,9 @@ pub struct AppConfig {
     pub version: u32,
     pub hotkeys: HotkeySettings,
     pub theme: String,
+    /// UI accent color "#rrggbb"; empty = follow the theme default.
+    #[serde(default)]
+    pub accent: String,
     pub bindings: Vec<Binding>,
     pub settings: GeneralSettings,
 }
@@ -172,6 +178,7 @@ impl AppConfig {
                 direct_modifier: "Ctrl".into(),
             },
             theme: "system".into(),
+            accent: String::new(),
             bindings: vec![],
             settings: GeneralSettings {
                 clipboard_limit: 100,
@@ -182,6 +189,7 @@ impl AppConfig {
                 hide_on_blur: true,
                 clipboard_ignore_apps: default_clipboard_ignore_apps(),
                 clipboard_paste_mode: default_clipboard_paste_mode(),
+                auto_check_updates: true,
             },
         }
     }
@@ -231,10 +239,11 @@ impl AppConfig {
     }
 }
 
-/// All keys shown on the main keyboard UI (bindable).
+/// All keys shown on the main keyboard UI (bindable). Esc is reserved for
+/// closing the panel and is never shown or bound.
 pub const KEY_LAYOUT: &[&str] = &[
     // Function row
-    "Esc", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
     // Number row
     "`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", // QWERTY
     "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", // ASDF

@@ -426,9 +426,9 @@ fn hide_screenshot_overlay(shot: &WebviewWindow) -> Result<(), String> {
     let _ = shot.eval(
         r#"try{
 var root=document.getElementById('root');if(root){root.style.visibility='hidden';}
-if(window.__fugangSnapTeardown){try{window.__fugangSnapTeardown();}catch(e){}}
-['fugang-native-snap','fugang-native-snap-box','fugang-native-snap-chip'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});
-window.__fugangSnapLocked=true;window.__fugangLastHoverSnap=null;window.__fugangHitSnap=null;
+if(window.__opSnapTeardown){try{window.__opSnapTeardown();}catch(e){}}
+['op-native-snap','op-native-snap-box','op-native-snap-chip'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});
+window.__opSnapLocked=true;window.__opLastHoverSnap=null;window.__opHitSnap=null;
 document.body&&document.body.classList.add('shot-selected');
 }catch(e){}"#,
     );
@@ -596,7 +596,7 @@ fn emit_screenshot_reset(app: &AppHandle, shot: &WebviewWindow, reset: Screensho
 
 /// Hover-only green box via WebView `eval` (reliable even when React is slow).
 /// **pointer-events:none** — clicks/drags stay with React.
-/// Stores `__fugangLastHoverSnap` = the exact rect currently painted (green box).
+/// Stores `__opLastHoverSnap` = the exact rect currently painted (green box).
 /// React **must** commit that rect on click so painted box === selected box.
 /// Teardown removes the entire DOM so no residual 2×4 stamp can remain.
 fn inject_native_snap_layer(shot: &WebviewWindow, reset: &ScreenshotReset) {
@@ -612,33 +612,33 @@ fn inject_native_snap_layer(shot: &WebviewWindow, reset: &ScreenshotReset) {
     let script = format!(
         r#"(function(){{
   try {{
-    if (window.__fugangSnapLocked) return;
+    if (window.__opSnapLocked) return;
     var snaps = {snaps_json};
-    window.__fugangSnapList = snaps;
-    window.__fugangLastHoverSnap = null;
+    window.__opSnapList = snaps;
+    window.__opLastHoverSnap = null;
 
-    if (window.__fugangSnapMove) {{
-      window.removeEventListener('mousemove', window.__fugangSnapMove, true);
-      window.__fugangSnapMove = null;
+    if (window.__opSnapMove) {{
+      window.removeEventListener('mousemove', window.__opSnapMove, true);
+      window.__opSnapMove = null;
     }}
-    var old = document.getElementById('fugang-native-snap');
+    var old = document.getElementById('op-native-snap');
     if (old) old.remove();
-    var oldBox = document.getElementById('fugang-native-snap-box');
+    var oldBox = document.getElementById('op-native-snap-box');
     if (oldBox) oldBox.remove();
-    var oldChip = document.getElementById('fugang-native-snap-chip');
+    var oldChip = document.getElementById('op-native-snap-chip');
     if (oldChip) oldChip.remove();
 
     var root = document.createElement('div');
-    root.id = 'fugang-native-snap';
+    root.id = 'op-native-snap';
     root.style.cssText = 'position:fixed;inset:0;z-index:2147483000;pointer-events:none;background:transparent;';
 
     var box = document.createElement('div');
-    box.id = 'fugang-native-snap-box';
+    box.id = 'op-native-snap-box';
     box.style.cssText = 'position:absolute;box-sizing:border-box;display:none;left:0;top:0;width:0;height:0;border:3px solid #00ff6a;background:rgba(0,255,106,0.08);box-shadow:0 0 0 9999px rgba(0,0,0,0.55),0 0 16px rgba(0,255,106,0.55);pointer-events:none;';
     root.appendChild(box);
 
     var chip = document.createElement('div');
-    chip.id = 'fugang-native-snap-chip';
+    chip.id = 'op-native-snap-chip';
     chip.style.cssText = 'position:absolute;display:none;padding:3px 8px;border-radius:3px;background:rgba(0,0,0,0.78);color:#fff;font:12px/1.3 system-ui,sans-serif;pointer-events:none;white-space:nowrap;';
     root.appendChild(chip);
 
@@ -650,12 +650,12 @@ fn inject_native_snap_layer(shot: &WebviewWindow, reset: &ScreenshotReset) {
       }}
       return null;
     }}
-    window.__fugangHitSnap = hit;
+    window.__opHitSnap = hit;
 
     var lastKey = '';
     function paint(r) {{
       if (!r || r.w < 0.02 || r.h < 0.02) {{
-        window.__fugangLastHoverSnap = null;
+        window.__opLastHoverSnap = null;
         box.style.display = 'none';
         box.style.left = '0';
         box.style.top = '0';
@@ -675,7 +675,7 @@ fn inject_native_snap_layer(shot: &WebviewWindow, reset: &ScreenshotReset) {
         return;
       }}
       // Exact rect currently shown as the green box — React selects THIS on click.
-      window.__fugangLastHoverSnap = {{ x: r.x, y: r.y, w: r.w, h: r.h }};
+      window.__opLastHoverSnap = {{ x: r.x, y: r.y, w: r.w, h: r.h }};
       var key = r.x + ',' + r.y + ',' + r.w + ',' + r.h;
       if (key === lastKey) return;
       lastKey = key;
@@ -704,9 +704,9 @@ fn inject_native_snap_layer(shot: &WebviewWindow, reset: &ScreenshotReset) {
     }}
 
     function teardown() {{
-      window.__fugangSnapLocked = true;
-      window.__fugangLastHoverSnap = null;
-      window.__fugangHitSnap = null;
+      window.__opSnapLocked = true;
+      window.__opLastHoverSnap = null;
+      window.__opHitSnap = null;
       lastKey = '';
       try {{
         // Remove nodes entirely — a 0×0 box with residual border paints as 2×4 at cursor.
@@ -714,35 +714,35 @@ fn inject_native_snap_layer(shot: &WebviewWindow, reset: &ScreenshotReset) {
         if (chip && chip.parentNode) chip.parentNode.removeChild(chip);
         if (root && root.parentNode) root.parentNode.removeChild(root);
       }} catch (e) {{}}
-      if (window.__fugangSnapMove) {{
-        window.removeEventListener('mousemove', window.__fugangSnapMove, true);
-        window.__fugangSnapMove = null;
+      if (window.__opSnapMove) {{
+        window.removeEventListener('mousemove', window.__opSnapMove, true);
+        window.__opSnapMove = null;
       }}
       try {{
-        var el = document.getElementById('fugang-native-snap');
+        var el = document.getElementById('op-native-snap');
         if (el) el.remove();
-        var b2 = document.getElementById('fugang-native-snap-box');
+        var b2 = document.getElementById('op-native-snap-box');
         if (b2) b2.remove();
-        var c2 = document.getElementById('fugang-native-snap-chip');
+        var c2 = document.getElementById('op-native-snap-chip');
         if (c2) c2.remove();
         document.body && document.body.classList.add('shot-selected');
       }} catch (e2) {{}}
     }}
-    window.__fugangSnapTeardown = teardown;
+    window.__opSnapTeardown = teardown;
 
     function onMove(ev) {{
-      if (window.__fugangSnapLocked) return;
-      window.__fugangLastX = ev.clientX;
-      window.__fugangLastY = ev.clientY;
+      if (window.__opSnapLocked) return;
+      window.__opLastX = ev.clientX;
+      window.__opLastY = ev.clientY;
       var p = normFromClient(ev.clientX, ev.clientY);
       paint(hit(p.x, p.y));
     }}
-    window.__fugangSnapMove = onMove;
+    window.__opSnapMove = onMove;
     window.addEventListener('mousemove', onMove, true);
 
     (document.body || document.documentElement).appendChild(root);
     try {{
-      var cx = window.__fugangLastX, cy = window.__fugangLastY;
+      var cx = window.__opLastX, cy = window.__opLastY;
       if (typeof cx === 'number' && typeof cy === 'number') {{
         var p0 = normFromClient(cx, cy);
         paint(hit(p0.x, p0.y));
@@ -906,10 +906,10 @@ pub fn start_screenshot_inner(app: &AppHandle) -> Result<(), String> {
     // Clear previous session lock so hover works again on reopen.
     // Track last pointer so inject can paint green box immediately (no wait for move).
     let _ = shot.eval(
-        r#"try{['fugang-native-snap','fugang-native-snap-box','fugang-native-snap-chip'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});}catch(e){}
-window.__fugangSnapLocked=false;window.__fugangSelectedSnap=null;window.__fugangLastHoverSnap=null;window.__fugangHitSnap=null;
+        r#"try{['op-native-snap','op-native-snap-box','op-native-snap-chip'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});}catch(e){}
+window.__opSnapLocked=false;window.__opSelectedSnap=null;window.__opLastHoverSnap=null;window.__opHitSnap=null;
 try{document.body&&document.body.classList.remove('shot-selected');}catch(e){}
-if(!window.__fugangTrackPtr){window.__fugangTrackPtr=function(e){window.__fugangLastX=e.clientX;window.__fugangLastY=e.clientY;};window.addEventListener('mousemove',window.__fugangTrackPtr,true);}"#,
+if(!window.__opTrackPtr){window.__opTrackPtr=function(e){window.__opLastX=e.clientX;window.__opLastY=e.clientY;};window.addEventListener('mousemove',window.__opTrackPtr,true);}"#,
     );
     eprintln!(
         "[OnePoint/一点] emit visible screenshot-reset snaps={} freeze={}",
@@ -933,7 +933,7 @@ if(!window.__fugangTrackPtr){window.__fugangTrackPtr=function(e){window.__fugang
             return;
         }
         let locked = shot2
-            .eval("if(window.__fugangSnapLocked){throw 'locked'}")
+            .eval("if(window.__opSnapLocked){throw 'locked'}")
             .is_err();
         if locked {
             return;

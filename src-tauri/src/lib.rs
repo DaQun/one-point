@@ -150,6 +150,7 @@ pub fn run() {
             commands::hotkey_cmd::reregister_hotkeys,
             commands::hotkey_cmd::unregister_all_hotkeys,
             commands::hotkey_cmd::set_hotkeys,
+            commands::hotkey_cmd::detect_hotkey_conflicts,
             commands::hotkey_cmd::hide_panel,
             commands::hotkey_cmd::show_panel,
             commands::hotkey_cmd::apply_panel_always_on_top,

@@ -57,12 +57,16 @@ export interface GeneralSettings {
   clipboard_ignore_apps?: string[];
   /** "auto" pastes back to the previous app; "copy_only" only updates the clipboard. */
   clipboard_paste_mode?: string;
+  /** Check the update feed for a newer version at startup. Default true. */
+  auto_check_updates?: boolean;
 }
 
 export interface AppConfig {
   version: number;
   hotkeys: HotkeySettings;
   theme: string;
+  /** UI accent color "#rrggbb"; empty = follow the theme default. */
+  accent?: string;
   bindings: Binding[];
   settings: GeneralSettings;
 }
@@ -89,6 +93,7 @@ export function defaultAppConfigV1(): AppConfig {
       direct_modifier: "Ctrl",
     },
     theme: "system",
+    accent: "",
     bindings: [],
     settings: {
       clipboard_limit: 100,
@@ -110,6 +115,7 @@ export function defaultAppConfigV1(): AppConfig {
         "rustdesk.exe",
       ],
       clipboard_paste_mode: "auto",
+      auto_check_updates: true,
     },
   };
 }

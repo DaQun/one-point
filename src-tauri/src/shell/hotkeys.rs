@@ -21,9 +21,14 @@ fn register_error(combo: &str) -> String {
     format!("热键注册失败：{combo}。可能与输入法或其他软件冲突，请在设置中修改。")
 }
 
-fn to_shortcut(mods: Modifiers, code: Code) -> Shortcut {
+pub(crate) fn to_shortcut(mods: Modifiers, code: Code) -> Shortcut {
     let mods_opt = if mods.is_empty() { None } else { Some(mods) };
     Shortcut::new(mods_opt, code)
+}
+
+/// Whether two parsed hotkeys refer to the same OS combo.
+pub fn same_combo(a: (Modifiers, Code), b: (Modifiers, Code)) -> bool {
+    a.0 == b.0 && a.1 == b.1
 }
 /// Append a line to the OnePoint app data debug log (best-effort).
 pub fn debug_log(msg: &str) {

@@ -3,13 +3,16 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { open as shellOpen } from "@tauri-apps/plugin-shell";
 import { ClipboardPanel } from "./components/ClipboardPanel";
 import { DraftPanel } from "./components/DraftPanel";
 import { ScreenshotOverlay } from "./components/ScreenshotOverlay";
 import { FirstRunBanner } from "./pages/FirstRunPage";
 import { PanelPage } from "./pages/PanelPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { applyAppearance } from "./lib/appearance";
 import type { AppConfig } from "./lib/types";
+import { checkForUpdates, type UpdateInfo } from "./lib/update";
 import "./App.css";
 
 type View = "panel" | "settings" | "clipboard" | "screenshot" | "draft" | string;
@@ -44,6 +47,7 @@ function MainApp() {
   const [view, setView] = useState<View>("panel");
   const [showFirstRun, setShowFirstRun] = useState(false);
   const [openSearchToken, setOpenSearchToken] = useState(0);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const suppressBlurHideRef = useRef(false);
   const hideOnBlurRef = useRef(true);
   const shownAtRef = useRef(Date.now());
@@ -63,6 +67,16 @@ function MainApp() {
         const cfg = await invoke<AppConfig>("get_config");
         if (cancelled) return;
         hideOnBlurRef.current = cfg.settings.hide_on_blur !== false;
+        applyAppearance(cfg.theme, cfg.accent);
+        if (cfg.settings.auto_check_updates !== false) {
+          try {
+            const info = await checkForUpdates();
+            if (!cancelled && info) setUpdate(info);
+          } catch (e) {
+            // Update feed unavailable — silently skip this round.
+            console.warn("checkForUpdates failed", e);
+          }
+        }
       } catch {
         /* keep defaults */
       }
@@ -168,12 +182,16 @@ function MainApp() {
     void invoke("drag_main_window").catch(console.error);
   }, []);
 
+  const onOpenRelease = useCallback((url: string) => {
+    void shellOpen(url).catch(console.error);
+  }, []);
+
   return (
     <main className={`container app-shell kf-shell${isPanel ? " kf-shell--home" : ""}`}>
       <header className="kf-topbar" onMouseDown={onTopbarMouseDown}>
         <div className="kf-topbar__brand">
           <span className="kf-topbar__logo" aria-hidden>
-            F
+            一
           </span>
           <span className="kf-topbar__name">一点</span>
           <span className="kf-topbar__badge">Win</span>
@@ -239,6 +257,22 @@ function MainApp() {
 
       {showFirstRun && isPanel ? (
         <FirstRunBanner onDismiss={dismissFirstRun} onOpenSettings={openSettings} />
+      ) : null}
+
+      {update && isPanel ? (
+        <div className="update-banner" role="status">
+          <span className="update-banner__text">
+            发现新版本 v{update.latest}（当前 v{update.current}）
+          </span>
+          <div className="update-banner__actions">
+            <button type="button" onClick={() => onOpenRelease(update.pageUrl)}>
+              查看更新
+            </button>
+            <button type="button" onClick={() => setUpdate(null)}>
+              忽略
+            </button>
+          </div>
+        </div>
       ) : null}
 
       <div className="kf-body">

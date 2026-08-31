@@ -90,11 +90,17 @@ pub fn export_config_json(cfg: &AppConfig) -> Result<String, String> {
 }
 
 /// Parse config JSON. Requires `version >= 1`. Unknown fields are ignored by serde.
+///
+/// Esc is reserved for closing the panel and is no longer bindable: any saved
+/// `ESC` binding is dropped here so its global hotkey stops being registered.
 pub fn import_config_json(json: &str) -> Result<AppConfig, String> {
-    let cfg: AppConfig = serde_json::from_str(json).map_err(|e| format!("配置 JSON 无效: {e}"))?;
+    let mut cfg: AppConfig =
+        serde_json::from_str(json).map_err(|e| format!("配置 JSON 无效: {e}"))?;
     if cfg.version < 1 {
         return Err(format!("配置版本必须 >= 1，当前为 {}", cfg.version));
     }
+    cfg.bindings
+        .retain(|b| !b.key.trim().eq_ignore_ascii_case("esc"));
     Ok(cfg)
 }
 
@@ -174,5 +180,26 @@ mod tests {
         }"#;
         let cfg = import_config_json(json).unwrap();
         assert_eq!(cfg.version, 1);
+    }
+
+    #[test]
+    fn import_drops_esc_binding() {
+        let json = r#"{
+            "version": 1,
+            "hotkeys": { "summon": "Ctrl+Space", "direct_modifier": "Ctrl" },
+            "theme": "system",
+            "bindings": [
+                { "key": "ESC", "type": "action", "action": "clipboard", "title": "剪贴" },
+                { "key": "C", "type": "action", "action": "screenshot", "title": "截图" }
+            ],
+            "settings": {
+                "clipboard_limit": 100,
+                "screenshot_dir": "",
+                "launch_on_startup": false
+            }
+        }"#;
+        let cfg = import_config_json(json).unwrap();
+        assert!(cfg.binding_for_key("ESC").is_none());
+        assert!(cfg.binding_for_key("C").is_some());
     }
 }

@@ -113,19 +113,19 @@ async function withTimeout<T>(
   }
 }
 
-type FugangSnapWindow = Window & {
-  __fugangSnapList?: NormRect[];
-  __fugangSnapTeardown?: () => void;
-  __fugangHitSnap?: (nx: number, ny: number) => NormRect | null;
-  __fugangSnapLocked?: boolean;
+type OpSnapWindow = Window & {
+  __opSnapList?: NormRect[];
+  __opSnapTeardown?: () => void;
+  __opHitSnap?: (nx: number, ny: number) => NormRect | null;
+  __opSnapLocked?: boolean;
   /** Exact rect currently painted as the green hover box (source of truth). */
-  __fugangLastHoverSnap?: NormRect | null;
+  __opLastHoverSnap?: NormRect | null;
 };
 
 /** Prefer native list (same list that paints the green box). */
 function currentSnapList(refList: NormRect[]): NormRect[] {
   try {
-    const native = (window as FugangSnapWindow).__fugangSnapList;
+    const native = (window as OpSnapWindow).__opSnapList;
     if (Array.isArray(native) && native.length > 0) return native;
   } catch {
     /* */
@@ -136,7 +136,7 @@ function currentSnapList(refList: NormRect[]): NormRect[] {
 /** The green box the user actually sees right now (must equal click selection). */
 function lastPaintedSnap(): NormRect | null {
   try {
-    const r = (window as FugangSnapWindow).__fugangLastHoverSnap;
+    const r = (window as OpSnapWindow).__opLastHoverSnap;
     if (
       r &&
       Number.isFinite(r.x) &&
@@ -175,7 +175,7 @@ function resolveSnapAt(
   const painted = accept(lastPaintedSnap());
   if (painted) return painted;
   try {
-    const hitFn = (window as FugangSnapWindow).__fugangHitSnap;
+    const hitFn = (window as OpSnapWindow).__opHitSnap;
     if (typeof hitFn === "function") {
       const r = accept(hitFn(p.x, p.y));
       if (r) return r;
@@ -192,18 +192,18 @@ function resolveSnapAt(
 function tearDownNativeSnap() {
   document.body.classList.add("shot-selected");
   try {
-    (window as FugangSnapWindow).__fugangSnapTeardown?.();
+    (window as OpSnapWindow).__opSnapTeardown?.();
   } catch {
     /* */
   }
   try {
     // Hard kill every residual native paint node (0-size bordered box = 2×4 ghost).
-    document.getElementById("fugang-native-snap")?.remove();
-    document.getElementById("fugang-native-snap-box")?.remove();
-    document.getElementById("fugang-native-snap-chip")?.remove();
-    (window as FugangSnapWindow).__fugangSnapLocked = true;
-    (window as FugangSnapWindow).__fugangLastHoverSnap = null;
-    (window as FugangSnapWindow).__fugangHitSnap = undefined;
+    document.getElementById("op-native-snap")?.remove();
+    document.getElementById("op-native-snap-box")?.remove();
+    document.getElementById("op-native-snap-chip")?.remove();
+    (window as OpSnapWindow).__opSnapLocked = true;
+    (window as OpSnapWindow).__opLastHoverSnap = null;
+    (window as OpSnapWindow).__opHitSnap = undefined;
   } catch {
     /* */
   }
@@ -211,17 +211,17 @@ function tearDownNativeSnap() {
 
 function resetNativeSnapForSession() {
   try {
-    (window as FugangSnapWindow).__fugangSnapTeardown?.();
+    (window as OpSnapWindow).__opSnapTeardown?.();
   } catch {
     /* */
   }
   try {
-    document.getElementById("fugang-native-snap")?.remove();
-    document.getElementById("fugang-native-snap-box")?.remove();
-    document.getElementById("fugang-native-snap-chip")?.remove();
-    (window as FugangSnapWindow).__fugangSnapLocked = false;
-    (window as FugangSnapWindow).__fugangLastHoverSnap = null;
-    (window as FugangSnapWindow).__fugangHitSnap = undefined;
+    document.getElementById("op-native-snap")?.remove();
+    document.getElementById("op-native-snap-box")?.remove();
+    document.getElementById("op-native-snap-chip")?.remove();
+    (window as OpSnapWindow).__opSnapLocked = false;
+    (window as OpSnapWindow).__opLastHoverSnap = null;
+    (window as OpSnapWindow).__opHitSnap = undefined;
     document.body.classList.remove("shot-selected");
   } catch {
     /* */
@@ -1625,8 +1625,8 @@ export function ScreenshotOverlay() {
   const nativeSnapLive = (() => {
     try {
       return (
-        !(window as FugangSnapWindow).__fugangSnapLocked &&
-        Boolean(document.getElementById("fugang-native-snap"))
+        !(window as OpSnapWindow).__opSnapLocked &&
+        Boolean(document.getElementById("op-native-snap"))
       );
     } catch {
       return false;

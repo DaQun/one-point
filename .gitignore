@@ -12,7 +12,6 @@ lerna-debug.log*
 
 # Runtime / process leftovers
 *.pid
-.fugang.pid
 
 # Dependencies & build output
 node_modules

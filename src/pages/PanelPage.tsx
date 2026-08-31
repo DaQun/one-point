@@ -159,27 +159,13 @@ export function PanelPage({
         return;
       }
 
-      // Esc with a binding runs the binding; unbound Esc still hides the panel.
-      if (keyId === "Esc") {
-        const bound = config.bindings.some((b) => b.key.toUpperCase() === "ESC");
-        if (!bound) {
-          if (ctxMenuOpen) {
-            e.preventDefault();
-            return;
-          }
-          e.preventDefault();
-          void invoke("hide_panel").catch((err) => console.error("hide_panel", err));
-          return;
-        }
-      }
-
       e.preventDefault();
       void onKeyActivate(keyId);
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, closeWizard, config.bindings, ctxMenuOpen, mode, onKeyActivate, wizardKey]);
+  }, [active, closeWizard, ctxMenuOpen, mode, onKeyActivate, wizardKey]);
 
   return (
     <section className="kf-home">

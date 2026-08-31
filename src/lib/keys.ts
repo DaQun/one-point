@@ -4,7 +4,6 @@
  */
 export const KEY_LAYOUT: readonly string[] = [
   // Function row
-  "Esc",
   "F1",
   "F2",
   "F3",
@@ -73,7 +72,6 @@ export type KeySlot =
 export const KEYBOARD_ROWS: readonly KeySlot[][] = [
   // Function row
   [
-    { kind: "key", id: "Esc", label: "Esc" },
     { kind: "key", id: "F1", label: "F1" },
     { kind: "key", id: "F2", label: "F2" },
     { kind: "key", id: "F3", label: "F3" },
@@ -153,13 +151,14 @@ export function isBindableKey(id: string): boolean {
 }
 
 /**
- * Map a browser KeyboardEvent to a OnePoint key-grid id (Esc, F1, A, `-`, …).
- * Returns null when the event is not a bindable grid key.
+ * Map a browser KeyboardEvent to a OnePoint key-grid id (F1, A, `-`, …).
+ * Returns null when the event is not a bindable grid key (including Esc,
+ * which is reserved for closing the panel and never bound).
  */
 export function eventToKeyId(e: KeyboardEvent): string | null {
   const code = e.code;
 
-  if (code === "Escape") return "Esc";
+  if (code === "Escape") return null;
   if (/^F([1-9]|1[0-2])$/.test(code)) return code;
   if (code === "Backquote") return "`";
   if (code === "Minus") return "-";
@@ -171,7 +170,6 @@ export function eventToKeyId(e: KeyboardEvent): string | null {
   if (/^Digit[0-9]$/.test(code)) return code.slice(5);
 
   // Fallbacks for odd WebView / layout cases
-  if (e.key === "Escape" || e.key === "Esc") return "Esc";
   if (/^F([1-9]|1[0-2])$/.test(e.key)) return e.key;
   if (e.key.length === 1) {
     const ch = e.key;

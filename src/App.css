@@ -2050,10 +2050,10 @@ html.shot-root #root {
 
 /* If a native inject node ever remains after select, force it invisible.
    A 0×0 box with 1–3px border was the cursor 2×4 green stamp. */
-#fugang-native-snap.shot-locked,
-body.shot-selected #fugang-native-snap,
-body.shot-selected #fugang-native-snap-box,
-body.shot-selected #fugang-native-snap-chip {
+#op-native-snap.shot-locked,
+body.shot-selected #op-native-snap,
+body.shot-selected #op-native-snap-box,
+body.shot-selected #op-native-snap-chip {
   display: none !important;
   width: 0 !important;
   height: 0 !important;
@@ -2706,8 +2706,8 @@ body.shot-selected #fugang-native-snap-chip {
   font-weight: 800;
   font-size: 0.95rem;
   color: #fff;
-  background: linear-gradient(135deg, #3b82f6, #2563eb);
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+  background: var(--accent);
+  box-shadow: 0 2px 8px var(--accent-border);
 }
 
 .kf-topbar__name {
@@ -4113,4 +4113,131 @@ body.is-key-dragging * {
   .settings-overview {
     grid-template-columns: 1fr;
   }
+}
+
+/* —— 强调色选择 —— */
+
+.accent-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.accent-swatch {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  box-shadow: inset 0 0 0 2px var(--bg-elevated);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.accent-swatch:hover {
+  transform: scale(1.1);
+}
+
+.accent-swatch--default {
+  background: linear-gradient(135deg, #396cd8 50%, #24c8db 50%);
+}
+
+.accent-swatch.is-active {
+  border-color: var(--fg);
+}
+
+/* —— 热键冲突检测结果 —— */
+
+.hotkey-check {
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.hotkey-check__item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.55rem;
+  border-radius: 8px;
+  background: var(--bg-muted);
+  font-size: 0.85rem;
+}
+
+.hotkey-check__item kbd {
+  font-family: inherit;
+  font-weight: 600;
+  padding: 0.05em 0.45em;
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--cell-border);
+}
+
+.hotkey-check__mark {
+  font-weight: 700;
+  color: #1d9a6c;
+}
+
+.hotkey-check__item--conflict {
+  background: rgba(192, 57, 43, 0.12);
+}
+
+.hotkey-check__item--conflict .hotkey-check__mark {
+  color: var(--danger);
+}
+
+.hotkey-check__note {
+  color: var(--fg-muted);
+}
+
+:root[data-theme="dark"] .hotkey-check__item--conflict {
+  background: rgba(255, 107, 107, 0.14);
+}
+
+:root[data-theme="dark"] .hotkey-check__mark {
+  color: #35c98e;
+}
+
+/* —— 更新提示横幅 —— */
+
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin: 0 0 0.65rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  font-size: 0.85rem;
+}
+
+.update-banner__text {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.update-banner__actions {
+  display: flex;
+  gap: 0.45rem;
+}
+
+.update-banner__actions button {
+  padding: 0.22rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--accent-border);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+.update-banner__actions button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }

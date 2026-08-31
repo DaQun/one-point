@@ -1,27 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { open as shellOpen } from "@tauri-apps/plugin-shell";
 import { eventToHotkeyString, eventToModifierString } from "../lib/hotkeyCapture";
+import { ACCENT_PRESETS, applyAccent, applyAppearance, applyTheme } from "../lib/appearance";
 import type { AppConfig } from "../lib/types";
 import { defaultAppConfigV1 } from "../lib/types";
+import {
+  checkForUpdates,
+  currentVersion,
+  RELEASES_PAGE,
+  type UpdateInfo,
+} from "../lib/update";
 
 type CaptureMode = "summon" | "directMod" | null;
+
+interface HotkeyCheckItem {
+  combo: string;
+  kind: string;
+  ok: boolean;
+}
+
+interface HotkeyCheckReport {
+  items: HotkeyCheckItem[];
+  conflicts: number;
+}
 
 export interface SettingsPageProps {
   onBack: () => void;
   onSuppressBlurHideChange?: (suppress: boolean) => void;
   onHideOnBlurChange?: (enabled: boolean) => void;
-}
-
-function applyTheme(theme: string): void {
-  const root = document.documentElement;
-  if (theme === "light" || theme === "dark") {
-    root.setAttribute("data-theme", theme);
-    return;
-  }
-  // system
-  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  root.setAttribute("data-theme", prefersDark ? "dark" : "light");
 }
 
 function errMsg(e: unknown): string {
@@ -55,6 +63,13 @@ export function SettingsPage({
   const [hideOnBlur, setHideOnBlur] = useState(true);
   const [clipboardIgnoreApps, setClipboardIgnoreApps] = useState("");
   const [clipboardPasteMode, setClipboardPasteMode] = useState("auto");
+  const [accent, setAccent] = useState("");
+  const [autoCheckUpdates, setAutoCheckUpdates] = useState(true);
+  const [appVersion, setAppVersion] = useState("");
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [hotkeyCheck, setHotkeyCheck] = useState<HotkeyCheckReport | null>(null);
+  const [checkingHotkeys, setCheckingHotkeys] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -79,6 +94,8 @@ export function SettingsPage({
       setHideOnBlur(cfg.settings.hide_on_blur !== false);
       setClipboardIgnoreApps((cfg.settings.clipboard_ignore_apps ?? []).join("\n"));
       setClipboardPasteMode(cfg.settings.clipboard_paste_mode || "auto");
+      setAccent(cfg.accent || "");
+      setAutoCheckUpdates(cfg.settings.auto_check_updates !== false);
       // Prefer live registry value when available; fall back to config.
       try {
         const reg = await invoke<boolean>("get_launch_on_startup");
@@ -86,7 +103,7 @@ export function SettingsPage({
       } catch {
         setLaunchOnStartup(cfg.settings.launch_on_startup);
       }
-      applyTheme(cfg.theme || "system");
+      applyAppearance(cfg.theme || "system", cfg.accent || "");
     } catch (e) {
       setError(errMsg(e));
     } finally {
@@ -98,9 +115,14 @@ export function SettingsPage({
     void load();
   }, [load]);
 
+  useEffect(() => {
+    void currentVersion().then(setAppVersion);
+  }, []);
+
   const persistGeneral = useCallback(
     async (next: {
       theme?: string;
+      accent?: string;
       screenshot_dir?: string;
       clipboard_limit?: number;
       launch_on_startup?: boolean;
@@ -109,10 +131,12 @@ export function SettingsPage({
       hide_on_blur?: boolean;
       clipboard_ignore_apps?: string[];
       clipboard_paste_mode?: string;
+      auto_check_updates?: boolean;
     }) => {
       const updated: AppConfig = {
         ...config,
         theme: next.theme ?? theme,
+        accent: next.accent ?? accent,
         hotkeys: {
           summon: config.hotkeys.summon,
           direct_modifier: config.hotkeys.direct_modifier,
@@ -128,6 +152,7 @@ export function SettingsPage({
           clipboard_ignore_apps:
             next.clipboard_ignore_apps ?? parseIgnoreApps(clipboardIgnoreApps),
           clipboard_paste_mode: next.clipboard_paste_mode ?? clipboardPasteMode,
+          auto_check_updates: next.auto_check_updates ?? autoCheckUpdates,
         },
       };
       await invoke("save_config", { config: updated });
@@ -141,7 +166,7 @@ export function SettingsPage({
         }
       }
     },
-    [config, theme, screenshotDir, clipboardLimit, launchOnStartup, panelAlwaysOnTop, searchScanDirs, hideOnBlur, clipboardIgnoreApps, clipboardPasteMode],
+    [config, theme, accent, screenshotDir, clipboardLimit, launchOnStartup, panelAlwaysOnTop, searchScanDirs, hideOnBlur, clipboardIgnoreApps, clipboardPasteMode, autoCheckUpdates],
   );
 
   const applyHotkeys = useCallback(
@@ -414,6 +439,81 @@ export function SettingsPage({
     }
   };
 
+  const onAccentChange = async (value: string) => {
+    setError(null);
+    setAccent(value);
+    applyAccent(value);
+    try {
+      await persistGeneral({ accent: value });
+      setStatus(value ? "强调色已保存" : "已恢复默认强调色");
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+
+  const onToggleAutoCheckUpdates = async (checked: boolean) => {
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    try {
+      setAutoCheckUpdates(checked);
+      await persistGeneral({ auto_check_updates: checked });
+      setStatus(checked ? "已开启自动检查更新" : "已关闭自动检查更新");
+    } catch (e) {
+      setError(errMsg(e));
+      setAutoCheckUpdates(!checked);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onUpdateCheck = async () => {
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    setCheckingUpdate(true);
+    try {
+      const info = await checkForUpdates();
+      if (info) {
+        setUpdateInfo(info);
+        setStatus(`发现新版本 v${info.latest}（当前 v${info.current}）`);
+      } else {
+        setUpdateInfo(null);
+        setStatus(`已是最新版本（v${await currentVersion()}）`);
+      }
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+      setCheckingUpdate(false);
+    }
+  };
+
+  const onOpenRelease = () => {
+    void shellOpen(updateInfo?.pageUrl || RELEASES_PAGE).catch(console.error);
+  };
+
+  const onDetectConflicts = async () => {
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    setCheckingHotkeys(true);
+    try {
+      const report = await invoke<HotkeyCheckReport>("detect_hotkey_conflicts");
+      setHotkeyCheck(report);
+      setStatus(
+        report.conflicts === 0
+          ? `检测完成：${report.items.length} 个热键全部可用`
+          : `检测完成：发现 ${report.conflicts} 个冲突热键`,
+      );
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+      setCheckingHotkeys(false);
+    }
+  };
+
   const onExport = async () => {
     setBusy(true);
     setError(null);
@@ -466,8 +566,12 @@ export function SettingsPage({
       setHideOnBlur(cfg.settings.hide_on_blur !== false);
       setClipboardIgnoreApps((cfg.settings.clipboard_ignore_apps ?? []).join("\n"));
       setClipboardPasteMode(cfg.settings.clipboard_paste_mode || "auto");
+      setAccent(cfg.accent || "");
+      setAutoCheckUpdates(cfg.settings.auto_check_updates !== false);
+      setUpdateInfo(null);
+      setHotkeyCheck(null);
       onHideOnBlurChange?.(cfg.settings.hide_on_blur !== false);
-      applyTheme(cfg.theme || "system");
+      applyAppearance(cfg.theme || "system", cfg.accent || "");
       try {
         await invoke("apply_panel_always_on_top");
       } catch {
@@ -606,7 +710,33 @@ export function SettingsPage({
             <button type="button" onClick={() => void onReregister()}>
               重新注册热键
             </button>
+            <button
+              type="button"
+              onClick={() => void onDetectConflicts()}
+              disabled={checkingHotkeys}
+            >
+              {checkingHotkeys ? "正在检测…" : "检测热键冲突"}
+            </button>
           </div>
+          {hotkeyCheck ? (
+            <ul className="hotkey-check">
+              {hotkeyCheck.items.map((it) => (
+                <li
+                  key={it.combo}
+                  className={`hotkey-check__item${it.ok ? "" : " hotkey-check__item--conflict"}`}
+                >
+                  <span className="hotkey-check__mark" aria-hidden>
+                    {it.ok ? "✓" : "✕"}
+                  </span>
+                  <kbd>{it.combo}</kbd>
+                  <span className="hotkey-check__note">
+                    {it.kind === "summon" ? "唤起" : "直达"} ·{" "}
+                    {it.ok ? "可用" : "被其他程序占用"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <p className="settings-hint settings-hint--warn">
             录制成功后会自动应用。若无效，请检查是否与输入法、PowerToys 或其他启动器冲突。
           </p>
@@ -625,6 +755,28 @@ export function SettingsPage({
               <option value="light">浅色</option>
               <option value="dark">深色</option>
             </select>
+          </div>
+          <div className="settings-field">
+            <label>强调色</label>
+            <div className="accent-swatches" role="radiogroup" aria-label="强调色">
+              {ACCENT_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={accent === p.color}
+                  title={p.label}
+                  className={`accent-swatch${accent === p.color ? " is-active" : ""}${
+                    p.color ? "" : " accent-swatch--default"
+                  }`}
+                  style={p.color ? { background: p.color } : undefined}
+                  onClick={() => void onAccentChange(p.color)}
+                />
+              ))}
+            </div>
+            <p className="settings-hint">
+              用于 logo、按钮与选中态；「默认」跟随主题配色
+            </p>
           </div>
         </fieldset>
 
@@ -746,6 +898,41 @@ export function SettingsPage({
           </label>
           <p className="settings-hint">
             写入当前用户注册表 Run 项（HKCU\\…\\Run\\OnePoint）
+          </p>
+          <label className="settings-check">
+            <input
+              type="checkbox"
+              checked={autoCheckUpdates}
+              onChange={(e) => void onToggleAutoCheckUpdates(e.target.checked)}
+            />
+            <span>启动时自动检查更新</span>
+          </label>
+          <p className="settings-hint">
+            仅联网查询新版本号，不会自动下载或安装
+          </p>
+        </fieldset>
+
+        <fieldset className="settings-section" disabled={busy}>
+          <legend>关于</legend>
+          <div className="settings-row">
+            <span className="settings-hint">
+              当前版本 {appVersion ? `v${appVersion}` : "…"}
+            </span>
+            <button
+              type="button"
+              onClick={() => void onUpdateCheck()}
+              disabled={checkingUpdate}
+            >
+              {checkingUpdate ? "正在检查…" : "检查更新"}
+            </button>
+            {updateInfo ? (
+              <button type="button" onClick={onOpenRelease}>
+                前往下载 v{updateInfo.latest}
+              </button>
+            ) : null}
+          </div>
+          <p className="settings-hint">
+            发现新版本时，面板首页也会显示提示横幅
           </p>
         </fieldset>
 

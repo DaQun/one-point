@@ -5,8 +5,6 @@ cd /d "%~dp0"
 set "EXE="
 if exist "src-tauri\target\release\onepoint.exe" set "EXE=%~dp0src-tauri\target\release\onepoint.exe"
 if exist "src-tauri\target\debug\onepoint.exe" set "EXE=%~dp0src-tauri\target\debug\onepoint.exe"
-if not defined EXE if exist "src-tauri\target\release\fugang.exe" set "EXE=%~dp0src-tauri\target\release\fugang.exe"
-if not defined EXE if exist "src-tauri\target\debug\fugang.exe" set "EXE=%~dp0src-tauri\target\debug\fugang.exe"
 if not defined EXE (
   echo 未找到 onepoint.exe，请先编译：
   echo   cd src-tauri ^& cargo build
@@ -17,7 +15,6 @@ if not defined EXE (
 
 REM 先结束旧实例，避免托盘 / 单实例冲突
 taskkill /IM onepoint.exe /F >nul 2>&1
-taskkill /IM fugang.exe /F >nul 2>&1
 timeout /t 1 /nobreak >nul
 
 REM 用 start 脱离当前控制台作业对象，避免被父进程一起关掉

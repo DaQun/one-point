@@ -2,7 +2,7 @@
 
 import type { ActionId } from "./types";
 
-export type ActionGroupId = "fugang" | "settings" | "system";
+export type ActionGroupId = "app" | "settings" | "system";
 
 export interface ActionOption {
   id: ActionId;
@@ -15,16 +15,16 @@ export interface ActionOption {
 }
 
 export const ACTION_GROUPS: { id: ActionGroupId; label: string }[] = [
-  { id: "fugang", label: "一点" },
+  { id: "app", label: "一点" },
   { id: "settings", label: "Windows 设置" },
   { id: "system", label: "系统工具" },
 ];
 
 export const ACTION_OPTIONS: readonly ActionOption[] = [
   // 一点
-  { id: "clipboard", label: "剪贴历史", group: "fugang", glyph: "📋" },
-  { id: "screenshot", label: "截图", group: "fugang", glyph: "📷" },
-  { id: "draft", label: "草稿", group: "fugang", glyph: "Aa" },
+  { id: "clipboard", label: "剪贴历史", group: "app", glyph: "📋" },
+  { id: "screenshot", label: "截图", group: "app", glyph: "📷" },
+  { id: "draft", label: "草稿", group: "app", glyph: "Aa" },
   // Windows 设置
   {
     id: "settings_home",
