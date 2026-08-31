@@ -120,6 +120,9 @@ pub struct GeneralSettings {
     /// Extra directories to scan for `.lnk` / `.exe` (in addition to Start Menu / Desktop / Store).
     #[serde(default)]
     pub search_scan_dirs: Vec<String>,
+    /// Hide the panel when it loses focus (with a short debounce).
+    #[serde(default = "default_true")]
+    pub hide_on_blur: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -147,6 +150,7 @@ impl AppConfig {
                 launch_on_startup: false,
                 panel_always_on_top: true,
                 search_scan_dirs: vec![],
+                hide_on_blur: true,
             },
         }
     }
@@ -258,6 +262,7 @@ mod tests {
         assert_eq!(c.hotkeys.summon, "Alt+Space");
         assert_eq!(c.hotkeys.direct_modifier, "Ctrl");
         assert_eq!(c.settings.clipboard_limit, 100);
+        assert!(c.settings.hide_on_blur);
     }
 
     #[test]

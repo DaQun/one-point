@@ -9,6 +9,7 @@ import { ScreenshotOverlay } from "./components/ScreenshotOverlay";
 import { FirstRunBanner } from "./pages/FirstRunPage";
 import { PanelPage } from "./pages/PanelPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import type { AppConfig } from "./lib/types";
 import "./App.css";
 
 type View = "panel" | "settings" | "clipboard" | "screenshot" | "draft" | string;
@@ -16,6 +17,9 @@ type View = "panel" | "settings" | "clipboard" | "screenshot" | "draft" | string
 interface NavigatePayload {
   view?: string;
 }
+
+const SHOW_GRACE_MS = 800;
+const BLUR_HIDE_DELAY_MS = 220;
 
 function isTopbarControl(target: EventTarget | null): boolean {
   return (
@@ -41,6 +45,9 @@ function MainApp() {
   const [showFirstRun, setShowFirstRun] = useState(false);
   const [openSearchToken, setOpenSearchToken] = useState(0);
   const suppressBlurHideRef = useRef(false);
+  const hideOnBlurRef = useRef(true);
+  const shownAtRef = useRef(Date.now());
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -51,6 +58,13 @@ function MainApp() {
       } catch (e) {
         console.error("get_first_run_seen failed", e);
         if (!cancelled) setShowFirstRun(true);
+      }
+      try {
+        const cfg = await invoke<AppConfig>("get_config");
+        if (cancelled) return;
+        hideOnBlurRef.current = cfg.settings.hide_on_blur !== false;
+      } catch {
+        /* keep defaults */
       }
     })();
     return () => {
@@ -65,24 +79,62 @@ function MainApp() {
   }, []);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let unlistenNav: (() => void) | undefined;
+    let unlistenShown: (() => void) | undefined;
     listen<NavigatePayload>("navigate", (event) => {
       const next = event.payload?.view;
       if (typeof next === "string" && next.length > 0) {
         setView(next);
       }
     }).then((fn) => {
+      unlistenNav = fn;
+    });
+    listen("panel-shown", () => {
+      shownAtRef.current = Date.now();
+      setView("panel");
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          window.dispatchEvent(new Event("resize"));
+        });
+      });
+    }).then((fn) => {
+      unlistenShown = fn;
+    });
+    return () => {
+      unlistenNav?.();
+      unlistenShown?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    const win = getCurrentWindow();
+    let unlisten: (() => void) | undefined;
+    win.onFocusChanged(({ payload: focused }) => {
+      if (focused) {
+        if (blurTimerRef.current) {
+          clearTimeout(blurTimerRef.current);
+          blurTimerRef.current = null;
+        }
+        return;
+      }
+      if (!hideOnBlurRef.current || suppressBlurHideRef.current) return;
+      if (Date.now() - shownAtRef.current < SHOW_GRACE_MS) return;
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = setTimeout(() => {
+        blurTimerRef.current = null;
+        if (suppressBlurHideRef.current || document.hasFocus()) return;
+        void invoke("hide_panel").catch(console.error);
+      }, BLUR_HIDE_DELAY_MS);
+    }).then((fn) => {
       unlisten = fn;
     });
     return () => {
       unlisten?.();
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
     };
   }, []);
 
-  // Note: do NOT auto-hide the panel on focus loss.
-  // Blur-to-hide made the window disappear immediately when anything else
-  // took focus (scripts, Explorer, dual-monitor focus races), so users
-  // thought the app "never started". Hide only via hotkey toggle, ×, Esc.
+  const isPanel = view === "panel";
 
   const dismissFirstRun = useCallback(async () => {
     try {
@@ -103,6 +155,10 @@ function MainApp() {
     suppressBlurHideRef.current = suppress;
   }, []);
 
+  const onHideOnBlurChange = useCallback((enabled: boolean) => {
+    hideOnBlurRef.current = enabled;
+  }, []);
+
   const onTopbarMouseDown = useCallback((event: ReactMouseEvent<HTMLElement>) => {
     if (event.button !== 0 || event.detail > 1 || isTopbarControl(event.target)) {
       return;
@@ -111,8 +167,6 @@ function MainApp() {
     event.preventDefault();
     void invoke("drag_main_window").catch(console.error);
   }, []);
-
-  const isPanel = view === "panel";
 
   return (
     <main className={`container app-shell kf-shell${isPanel ? " kf-shell--home" : ""}`}>
@@ -189,7 +243,11 @@ function MainApp() {
 
       <div className="kf-body">
         {view === "settings" ? (
-          <SettingsPage onBack={() => setView("panel")} />
+          <SettingsPage
+            onBack={() => setView("panel")}
+            onSuppressBlurHideChange={onSuppressBlurHideChange}
+            onHideOnBlurChange={onHideOnBlurChange}
+          />
         ) : view === "clipboard" ? (
           <ClipboardPanel onBack={() => setView("panel")} />
         ) : view === "screenshot" ? (

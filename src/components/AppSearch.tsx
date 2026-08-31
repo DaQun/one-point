@@ -184,25 +184,31 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
   };
 
   const emptyHint = query.trim()
-    ? "无匹配结果"
-    : "暂无最近或收藏 — 启动应用、按键或点星标后会显示在这里，也可以直接输入搜索";
+    ? "没有找到匹配项"
+    : "输入应用名、拼音或键位，或打开键盘网格";
+  const listHeading = !query.trim() && results.length > 0 ? "最近与收藏" : null;
 
   return (
     <div className="app-search-shell" data-mode="search">
       <div className="app-search-bar">
-        <input
-          ref={inputRef}
-          type="search"
-          className="app-search-input"
-          placeholder="搜索应用、键位、操作、剪贴…"
-          autoFocus
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={onKeyDown}
-          aria-label="统一搜索"
-          aria-controls="app-search-results"
-          aria-autocomplete="list"
-        />
+        <label className="app-search-hero">
+          <span className="app-search-hero-icon" aria-hidden>
+            ⌕
+          </span>
+          <input
+            ref={inputRef}
+            type="search"
+            className="app-search-input"
+            placeholder="搜索应用、键位、剪贴…"
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={onKeyDown}
+            aria-label="统一搜索"
+            aria-controls="app-search-results"
+            aria-autocomplete="list"
+          />
+        </label>
         <button type="button" className="app-search-back" onClick={onBack}>
           返回网格
         </button>
@@ -214,10 +220,17 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
         </p>
       ) : null}
 
+      {listHeading ? <p className="app-search-heading">{listHeading}</p> : null}
+
       {loading && results.length === 0 ? (
         <p className="app-search-hint">正在建立索引…</p>
       ) : results.length === 0 ? (
-        <p className="app-search-hint">{emptyHint}</p>
+        <div className="app-search-empty">
+          <p className="app-search-empty__title">{emptyHint}</p>
+          {!query.trim() ? (
+            <p className="app-search-empty__sub">启动过的应用会出现在这里</p>
+          ) : null}
+        </div>
       ) : (
         <ul id="app-search-results" className="app-search-list" role="listbox">
           {results.map((hit, i) => {

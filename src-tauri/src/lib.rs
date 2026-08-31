@@ -153,6 +153,7 @@ pub fn run() {
             commands::hotkey_cmd::hide_panel,
             commands::hotkey_cmd::show_panel,
             commands::hotkey_cmd::apply_panel_always_on_top,
+            commands::hotkey_cmd::apply_panel_layout,
             commands::state_cmd::get_first_run_seen,
             commands::state_cmd::set_first_run_seen,
             commands::app_index_cmd::search_apps,

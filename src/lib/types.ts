@@ -51,6 +51,8 @@ export interface GeneralSettings {
   panel_always_on_top?: boolean;
   /** Extra folders scanned for .lnk / .exe in unified search. */
   search_scan_dirs?: string[];
+  /** Hide panel when it loses focus. Default true. */
+  hide_on_blur?: boolean;
 }
 
 export interface AppConfig {
@@ -90,6 +92,7 @@ export function defaultAppConfigV1(): AppConfig {
       launch_on_startup: false,
       panel_always_on_top: true,
       search_scan_dirs: [],
+      hide_on_blur: true,
     },
   };
 }

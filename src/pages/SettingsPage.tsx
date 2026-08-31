@@ -9,6 +9,8 @@ type CaptureMode = "summon" | "directMod" | null;
 
 export interface SettingsPageProps {
   onBack: () => void;
+  onSuppressBlurHideChange?: (suppress: boolean) => void;
+  onHideOnBlurChange?: (enabled: boolean) => void;
 }
 
 function applyTheme(theme: string): void {
@@ -28,7 +30,11 @@ function errMsg(e: unknown): string {
   return String(e);
 }
 
-export function SettingsPage({ onBack }: SettingsPageProps) {
+export function SettingsPage({
+  onBack,
+  onSuppressBlurHideChange,
+  onHideOnBlurChange,
+}: SettingsPageProps) {
   const [config, setConfig] = useState<AppConfig>(defaultAppConfigV1);
   const [summon, setSummon] = useState("Alt+Space");
   const [directModifier, setDirectModifier] = useState("Ctrl");
@@ -38,6 +44,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [launchOnStartup, setLaunchOnStartup] = useState(false);
   const [panelAlwaysOnTop, setPanelAlwaysOnTop] = useState(true);
   const [searchScanDirs, setSearchScanDirs] = useState<string[]>([]);
+  const [hideOnBlur, setHideOnBlur] = useState(true);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -59,6 +66,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       setClipboardLimit(cfg.settings.clipboard_limit ?? 100);
       setPanelAlwaysOnTop(cfg.settings.panel_always_on_top !== false);
       setSearchScanDirs(cfg.settings.search_scan_dirs ?? []);
+      setHideOnBlur(cfg.settings.hide_on_blur !== false);
       // Prefer live registry value when available; fall back to config.
       try {
         const reg = await invoke<boolean>("get_launch_on_startup");
@@ -86,6 +94,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       launch_on_startup?: boolean;
       panel_always_on_top?: boolean;
       search_scan_dirs?: string[];
+      hide_on_blur?: boolean;
     }) => {
       const updated: AppConfig = {
         ...config,
@@ -101,6 +110,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           launch_on_startup: next.launch_on_startup ?? launchOnStartup,
           panel_always_on_top: next.panel_always_on_top ?? panelAlwaysOnTop,
           search_scan_dirs: next.search_scan_dirs ?? searchScanDirs,
+          hide_on_blur: next.hide_on_blur ?? hideOnBlur,
         },
       };
       await invoke("save_config", { config: updated });
@@ -114,7 +124,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         }
       }
     },
-    [config, theme, screenshotDir, clipboardLimit, launchOnStartup, panelAlwaysOnTop, searchScanDirs],
+    [config, theme, screenshotDir, clipboardLimit, launchOnStartup, panelAlwaysOnTop, searchScanDirs, hideOnBlur],
   );
 
   const applyHotkeys = useCallback(
@@ -226,14 +236,23 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     }
   };
 
+  const withBlurSuppressed = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    onSuppressBlurHideChange?.(true);
+    try {
+      return await fn();
+    } finally {
+      window.setTimeout(() => onSuppressBlurHideChange?.(false), 400);
+    }
+  };
+
   const onPickScreenshotDir = async () => {
     setError(null);
     try {
-      const selected = await open({
+      const selected = await withBlurSuppressed(() => open({
         directory: true,
         multiple: false,
         title: "选择截图保存目录",
-      });
+      }));
       if (typeof selected !== "string") return;
       setScreenshotDir(selected);
       await persistGeneral({ screenshot_dir: selected });
@@ -265,11 +284,11 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const onAddScanDir = async () => {
     setError(null);
     try {
-      const selected = await open({
+      const selected = await withBlurSuppressed(() => open({
         directory: true,
         multiple: false,
         title: "选择要扫描的应用目录",
-      });
+      }));
       if (typeof selected !== "string") return;
       if (searchScanDirs.some((d) => d.toLowerCase() === selected.toLowerCase())) {
         setStatus("该目录已在列表中");
@@ -323,6 +342,23 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     }
   };
 
+  const onToggleHideOnBlur = async (checked: boolean) => {
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    try {
+      setHideOnBlur(checked);
+      await persistGeneral({ hide_on_blur: checked });
+      onHideOnBlurChange?.(checked);
+      setStatus(checked ? "已开启失焦隐藏" : "已关闭失焦隐藏");
+    } catch (e) {
+      setError(errMsg(e));
+      setHideOnBlur(!checked);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const onToggleAlwaysOnTop = async (checked: boolean) => {
     setBusy(true);
     setError(null);
@@ -344,11 +380,11 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     setError(null);
     setStatus(null);
     try {
-      const path = await save({
+      const path = await withBlurSuppressed(() => save({
         title: "导出配置",
         defaultPath: "onepoint-config.json",
         filters: [{ name: "JSON", extensions: ["json"] }],
-      });
+      }));
       if (!path) {
         setBusy(false);
         return;
@@ -368,11 +404,11 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     setError(null);
     setStatus(null);
     try {
-      const path = await open({
+      const path = await withBlurSuppressed(() => open({
         title: "导入配置",
         multiple: false,
         filters: [{ name: "JSON", extensions: ["json"] }],
-      });
+      }));
       if (typeof path !== "string") {
         setBusy(false);
         return;
@@ -388,6 +424,8 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       setLaunchOnStartup(cfg.settings.launch_on_startup);
       setPanelAlwaysOnTop(cfg.settings.panel_always_on_top !== false);
       setSearchScanDirs(cfg.settings.search_scan_dirs ?? []);
+      setHideOnBlur(cfg.settings.hide_on_blur !== false);
+      onHideOnBlurChange?.(cfg.settings.hide_on_blur !== false);
       applyTheme(cfg.theme || "system");
       try {
         await invoke("apply_panel_always_on_top");
@@ -606,6 +644,17 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
         <fieldset className="settings-section" disabled={busy}>
           <legend>系统</legend>
+          <label className="settings-check">
+            <input
+              type="checkbox"
+              checked={hideOnBlur}
+              onChange={(e) => void onToggleHideOnBlur(e.target.checked)}
+            />
+            <span>失焦时隐藏面板</span>
+          </label>
+          <p className="settings-hint">
+            点击其它窗口后自动收起。文件对话框期间不会误关。
+          </p>
           <label className="settings-check">
             <input
               type="checkbox"

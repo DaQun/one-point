@@ -86,3 +86,10 @@ pub fn apply_panel_always_on_top(app: AppHandle) -> Result<(), String> {
     hotkeys::apply_panel_always_on_top(&app);
     Ok(())
 }
+
+/// Re-place the panel on the monitor under the cursor.
+#[tauri::command]
+pub fn apply_panel_layout(app: AppHandle) -> Result<(), String> {
+    hotkeys::apply_panel_layout(&app);
+    Ok(())
+}

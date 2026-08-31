@@ -71,6 +71,7 @@ html,
 body,
 #root {
   margin: 0;
+  height: 100%;
   min-height: 100%;
   background: var(--bg);
   color: var(--fg);
@@ -90,12 +91,14 @@ html.shot-root #root {
   display: flex;
   flex-direction: column;
   text-align: center;
+  height: 100%;
+  min-height: 100%;
 }
 
 .app-shell {
   position: relative;
-  min-height: 100vh;
-  height: 100vh;
+  height: 100%;
+  min-height: 100%;
   box-sizing: border-box;
   padding: 0 0.85rem 0.85rem;
   background: var(--bg);
@@ -816,6 +819,95 @@ html.shot-root #root {
 }
 
 /* —— app search (Space) —— */
+.app-search-hero {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  height: 48px;
+  padding: 0 0.9rem;
+  border-radius: 14px;
+  border: 1px solid rgba(15, 40, 80, 0.08);
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.app-search-hero:focus-within {
+  border-color: rgba(37, 99, 235, 0.45);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+}
+
+.app-search-hero-icon {
+  color: #94a3b8;
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.app-search-heading {
+  margin: 0.15rem 0.15rem 0;
+  padding: 0 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #94a3b8;
+  text-align: left;
+}
+
+.app-search-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  color: #94a3b8;
+  padding: 1.5rem 1rem;
+}
+
+.app-search-empty__title {
+  margin: 0;
+  font-size: 0.95rem;
+  color: #64748b;
+}
+
+.app-search-empty__sub {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.app-search-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-shrink: 0;
+  padding: 0.15rem 0.1rem 0;
+}
+
+.app-search-kbd {
+  height: 32px;
+  padding: 0 0.75rem !important;
+  border-radius: 9px !important;
+  border: 1px solid rgba(15, 40, 80, 0.08) !important;
+  background: #fff !important;
+  color: #334155 !important;
+  font-size: 0.8rem !important;
+  font-weight: 600 !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+  cursor: pointer;
+}
+
+.app-search-kbd:hover {
+  border-color: rgba(37, 99, 235, 0.35) !important;
+  color: #1d4ed8 !important;
+}
+
+.app-search-footer-hint {
+  color: #94a3b8;
+  font-size: 0.72rem;
+}
+
 .app-search-shell {
   flex: 1;
   display: flex;
@@ -840,8 +932,9 @@ html.shot-root #root {
   min-width: 0;
   padding: 0.55rem 0.75rem;
   font-size: 1rem;
-  background: var(--bg);
+  background: transparent;
   color: var(--fg);
+  border: none;
 }
 
 .app-search-back {
@@ -2424,6 +2517,8 @@ body.shot-selected #fugang-native-snap-chip {
 .kf-shell--home {
   padding-bottom: 0.5rem;
 }
+
+
 
 .kf-body {
   flex: 1;
