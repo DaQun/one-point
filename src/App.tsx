@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as shellOpen } from "@tauri-apps/plugin-shell";
 import { ClipboardPanel } from "./components/ClipboardPanel";
 import { DraftPanel } from "./components/DraftPanel";
+import { PinView } from "./components/PinView";
 import { ScreenshotOverlay } from "./components/ScreenshotOverlay";
 import { FirstRunBanner } from "./pages/FirstRunPage";
 import { PanelPage } from "./pages/PanelPage";
@@ -39,6 +40,9 @@ function App() {
   const windowLabel = getCurrentWindow().label;
   if (windowLabel === "screenshot") {
     return <ScreenshotOverlay />;
+  }
+  if (windowLabel.startsWith("pin-")) {
+    return <PinView />;
   }
   return <MainApp />;
 }

@@ -6,6 +6,7 @@ export type BindingType = "app" | "folder" | "url" | "action";
 export type ActionId =
   | "clipboard"
   | "screenshot"
+  | "screenshot_delay"
   | "draft"
   | "settings_home"
   | "settings_network"
@@ -59,6 +60,8 @@ export interface GeneralSettings {
   clipboard_paste_mode?: string;
   /** Check the update feed for a newer version at startup. Default true. */
   auto_check_updates?: boolean;
+  /** Screenshot confirm action: "copy" = copy only, "copy_save" = also save. */
+  screenshot_confirm_action?: string;
 }
 
 export interface AppConfig {

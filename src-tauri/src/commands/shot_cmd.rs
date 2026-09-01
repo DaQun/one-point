@@ -23,7 +23,7 @@
 //! Capture failure: clear session, do not show broken overlay, restore main
 //! only when we hid it for capture.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -795,13 +795,15 @@ pub fn mark_screenshot_ready(
 
 /// Freeze monitor → show overlay → emit freeze → keep launcher hidden.
 #[tauri::command]
-pub fn start_screenshot(app: AppHandle) -> Result<(), String> {
-    start_screenshot_background(&app)
+pub fn start_screenshot(app: AppHandle, delay_secs: Option<u64>) -> Result<(), String> {
+    start_screenshot_background(&app, delay_secs.unwrap_or(0).min(30))
 }
 
 /// Start capture off the Windows/UI event thread so WebView image loading,
 /// paint, and the preload-ready IPC can continue while xcap encodes the frame.
-pub fn start_screenshot_background(app: &AppHandle) -> Result<(), String> {
+/// `delay_secs > 0` hides the panel immediately, then freezes the screen later
+/// so the user can open menus / tooltips first.
+pub fn start_screenshot_background(app: &AppHandle, delay_secs: u64) -> Result<(), String> {
     if app.state::<ShotFrameCache>().matches_freeze_path(None) {
         return Ok(());
     }
@@ -812,6 +814,10 @@ pub fn start_screenshot_background(app: &AppHandle) -> Result<(), String> {
     std::thread::Builder::new()
         .name("onepoint-screenshot".to_string())
         .spawn(move || {
+            if delay_secs > 0 {
+                hotkeys::hide_panel(&app);
+                std::thread::sleep(Duration::from_secs(delay_secs));
+            }
             if let Err(error) = start_screenshot_inner(&app) {
                 eprintln!("[OnePoint/一点] screenshot background start failed: {error}");
             }
@@ -950,13 +956,18 @@ if(!window.__opTrackPtr){window.__opTrackPtr=function(e){window.__opLastX=e.clie
 }
 
 #[tauri::command]
-pub fn cancel_screenshot(app: AppHandle, freeze_path: Option<String>) -> Result<(), String> {
-    let freeze_path = freeze_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
-        .ok_or_else(|| "缺少截图会话标识".to_string())?;
-    cancel_screenshot_if_current(&app, Some(freeze_path))
+pub async fn cancel_screenshot(app: AppHandle, freeze_path: Option<String>) -> Result<(), String> {
+    eprintln!("[OnePoint/一点] cancel_screenshot invoked expected={freeze_path:?}");
+    tauri::async_runtime::spawn_blocking(move || {
+        let freeze_path = freeze_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| "缺少截图会话标识".to_string())?;
+        cancel_screenshot_if_current(&app, Some(freeze_path))
+    })
+    .await
+    .map_err(|e| format!("关闭截图任务失败: {e}"))?
 }
 
 pub fn cancel_screenshot_inner(app: &AppHandle) -> Result<(), String> {
@@ -1033,8 +1044,8 @@ fn validate_norm_args(nx: f64, ny: f64, nw: f64, nh: f64) -> Result<(f64, f64, f
 /// Also accepts legacy keys `{ x, y, w, h }` (and ignores `freezePath`) so
 /// older bundled frontends still crop correctly after a backend-only update.
 #[tauri::command]
-pub fn crop_screenshot_region(
-    frame_cache: State<'_, ShotFrameCache>,
+pub async fn crop_screenshot_region(
+    app: AppHandle,
     freeze_path: Option<String>,
     nx: Option<f64>,
     ny: Option<f64>,
@@ -1061,56 +1072,203 @@ pub fn crop_screenshot_region(
         "[OnePoint/一点] crop_screenshot_region freeze={freeze_path:?} nx={nx:.6} ny={ny:.6} nw={nw:.6} nh={nh:.6}"
     );
     let (cx, cy, cw, ch) = validate_norm_args(nx, ny, nw, nh)?;
-    frame_cache.crop_normalized_for_path(freeze_path.as_deref(), cx, cy, cw, ch)
+    // Blocking work must stay off the main/UI thread or all IPC stalls behind it.
+    tauri::async_runtime::spawn_blocking(move || {
+        let frame_cache = app.state::<ShotFrameCache>();
+        frame_cache.crop_normalized_for_path(freeze_path.as_deref(), cx, cy, cw, ch)
+    })
+    .await
+    .map_err(|e| format!("裁剪任务失败: {e}"))?
 }
 
 #[tauri::command]
-pub fn save_screenshot(
-    state: State<'_, AppState>,
+pub async fn save_screenshot(
+    app: AppHandle,
     temp_path: String,
     dest_dir: Option<String>,
 ) -> Result<String, String> {
     let started = std::time::Instant::now();
     eprintln!("[OnePoint/一点] save_screenshot start temp={temp_path} dest={dest_dir:?}");
-    let config = state
-        .config
-        .lock()
-        .map_err(|e| format!("配置锁失败: {e}"))?
-        .clone();
-    match save::save_screenshot(&temp_path, dest_dir.as_deref(), &config) {
-        Ok(path) => {
-            eprintln!(
-                "[OnePoint/一点] save_screenshot ok path={path} elapsed={:?}",
-                started.elapsed()
-            );
-            Ok(path)
-        }
-        Err(error) => {
-            eprintln!(
-                "[OnePoint/一点] save_screenshot failed elapsed={:?}: {error}",
-                started.elapsed()
-            );
-            Err(error)
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let config = state
+            .config
+            .lock()
+            .map_err(|e| format!("配置锁失败: {e}"))?
+            .clone();
+        save::save_screenshot(&temp_path, dest_dir.as_deref(), &config)
+    })
+    .await
+    .map_err(|e| format!("保存任务失败: {e}"))
+    .and_then(|inner| inner);
+    match &result {
+        Ok(path) => eprintln!(
+            "[OnePoint/一点] save_screenshot ok path={path} elapsed={:?}",
+            started.elapsed()
+        ),
+        Err(error) => eprintln!(
+            "[OnePoint/一点] save_screenshot failed elapsed={:?}: {error}",
+            started.elapsed()
+        ),
+    }
+    result
+}
+
+#[tauri::command]
+pub async fn copy_image_file_to_clipboard(path: String) -> Result<(), String> {
+    // Clipboard writes can block on Win32 contention (IME / clipboard managers
+    // holding OpenClipboard); off the main thread so IPC keeps flowing.
+    eprintln!("[OnePoint/一点] copy_image_file_to_clipboard start path={path}");
+    let started = std::time::Instant::now();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        shot::copy_image_file_to_clipboard(&path)
+    })
+    .await
+    .map_err(|e| format!("剪贴板任务失败: {e}"))
+    .and_then(|inner| inner);
+    eprintln!(
+        "[OnePoint/一点] copy_image_file_to_clipboard done elapsed={:?} ok={}",
+        started.elapsed(),
+        result.is_ok()
+    );
+    result
+}
+
+#[tauri::command]
+pub async fn write_temp_png(bytes: Vec<u8>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || shot::write_temp_png(&bytes))
+        .await
+        .map_err(|e| format!("写图任务失败: {e}"))?
+}
+
+static PIN_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn pins_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join("OnePoint-pins")
+}
+
+/// Pin files outlive the screenshot temp dir cleanup (newest-16). Remove ones
+/// older than a day — pin windows do not survive an app restart anyway.
+fn cleanup_old_pins() {
+    let Ok(rd) = std::fs::read_dir(pins_dir()) else {
+        return;
+    };
+    let cutoff = std::time::SystemTime::now() - Duration::from_secs(24 * 3600);
+    for entry in rd.filter_map(|e| e.ok()) {
+        let fresh = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .map(|m| m >= cutoff)
+            .unwrap_or(true);
+        if !fresh {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
 }
 
+/// Pin a cropped region to the screen as a frameless topmost window.
+/// Coordinates are physical desktop pixels (frontend maps norm × overlay bounds).
+///
+/// Tauri documents that `WebviewWindowBuilder::build()` **deadlocks** when run
+/// in a synchronous command on Windows (WebView2 init needs the free main-thread
+/// message loop) — so the whole body must stay off the main thread.
 #[tauri::command]
-pub fn copy_image_file_to_clipboard(path: String) -> Result<(), String> {
-    shot::copy_image_file_to_clipboard(&path)
+pub async fn pin_screenshot(
+    app: AppHandle,
+    path: String,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let src = std::path::PathBuf::from(path.trim());
+        if !src.is_file() {
+            return Err(format!("贴图源文件不存在: {}", src.display()));
+        }
+        if width < 24 || height < 24 {
+            return Err(format!("贴图太小 ({width}×{height})"));
+        }
+
+        let seq = PIN_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+        let label = format!("pin-{seq}");
+        std::fs::create_dir_all(pins_dir()).map_err(|e| format!("创建贴图目录失败: {e}"))?;
+        let dest = pins_dir().join(format!("{label}.png"));
+        std::fs::copy(&src, &dest).map_err(|e| format!("复制贴图失败: {e}"))?;
+
+        let win = tauri::WebviewWindowBuilder::new(
+            &app,
+            label.clone(),
+            tauri::WebviewUrl::App("index.html".into()),
+        )
+        .title("贴图")
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .shadow(true)
+        .visible(false)
+        .focused(false)
+        .build()
+        .map_err(|e| format!("创建贴图窗口失败: {e}"))?;
+
+        use tauri::{PhysicalPosition, PhysicalSize, Position, Size};
+        let _ = win.set_position(Position::Physical(PhysicalPosition::new(x, y)));
+        let _ = win.set_size(Size::Physical(PhysicalSize::new(width, height)));
+        win.show().map_err(|e| format!("显示贴图失败: {e}"))?;
+        std::thread::spawn(cleanup_old_pins);
+        Ok(label)
+    })
+    .await
+    .map_err(|e| format!("贴图任务失败: {e}"))?
+}
+
+/// Absolute path of this pin window's image (pins dir + label.png).
+#[tauri::command]
+pub fn pin_image_path(window: tauri::WebviewWindow) -> Result<String, String> {
+    let label = window.label();
+    if !label.starts_with("pin-") {
+        return Err("非贴图窗口".to_string());
+    }
+    let path = pins_dir().join(format!("{}.png", label));
+    if !path.is_file() {
+        return Err("贴图文件不存在".to_string());
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Close a pin window and drop its image copy (best effort).
+#[tauri::command]
+pub fn close_pin(window: tauri::WebviewWindow) -> Result<(), String> {
+    let label = window.label().to_string();
+    if !label.starts_with("pin-") {
+        return Err("非贴图窗口".to_string());
+    }
+    let _ = window.close();
+    let path = pins_dir().join(format!("{label}.png"));
+    if let Err(e) = std::fs::remove_file(&path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            // WebView2 may still hold the file briefly; a stale copy is harmless.
+            eprintln!("[OnePoint/一点] remove pin file failed: {e}");
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
-pub fn write_temp_png(bytes: Vec<u8>) -> Result<String, String> {
-    shot::write_temp_png(&bytes)
-}
-
-#[tauri::command]
-pub fn finish_screenshot(app: AppHandle, freeze_path: Option<String>) -> Result<(), String> {
-    let freeze_path = freeze_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
-        .ok_or_else(|| "缺少截图会话标识".to_string())?;
-    cancel_screenshot_if_current(&app, Some(freeze_path))
+pub async fn finish_screenshot(app: AppHandle, freeze_path: Option<String>) -> Result<(), String> {
+    eprintln!("[OnePoint/一点] finish_screenshot invoked expected={freeze_path:?}");
+    tauri::async_runtime::spawn_blocking(move || {
+        let freeze_path = freeze_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| "缺少截图会话标识".to_string())?;
+        cancel_screenshot_if_current(&app, Some(freeze_path))
+    })
+    .await
+    .map_err(|e| format!("关闭截图任务失败: {e}"))?
 }

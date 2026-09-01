@@ -63,6 +63,7 @@ export function SettingsPage({
   const [hideOnBlur, setHideOnBlur] = useState(true);
   const [clipboardIgnoreApps, setClipboardIgnoreApps] = useState("");
   const [clipboardPasteMode, setClipboardPasteMode] = useState("auto");
+  const [shotConfirmAction, setShotConfirmAction] = useState("copy");
   const [accent, setAccent] = useState("");
   const [autoCheckUpdates, setAutoCheckUpdates] = useState(true);
   const [appVersion, setAppVersion] = useState("");
@@ -94,6 +95,7 @@ export function SettingsPage({
       setHideOnBlur(cfg.settings.hide_on_blur !== false);
       setClipboardIgnoreApps((cfg.settings.clipboard_ignore_apps ?? []).join("\n"));
       setClipboardPasteMode(cfg.settings.clipboard_paste_mode || "auto");
+      setShotConfirmAction(cfg.settings.screenshot_confirm_action || "copy");
       setAccent(cfg.accent || "");
       setAutoCheckUpdates(cfg.settings.auto_check_updates !== false);
       // Prefer live registry value when available; fall back to config.
@@ -132,6 +134,7 @@ export function SettingsPage({
       clipboard_ignore_apps?: string[];
       clipboard_paste_mode?: string;
       auto_check_updates?: boolean;
+      screenshot_confirm_action?: string;
     }) => {
       const updated: AppConfig = {
         ...config,
@@ -153,6 +156,8 @@ export function SettingsPage({
             next.clipboard_ignore_apps ?? parseIgnoreApps(clipboardIgnoreApps),
           clipboard_paste_mode: next.clipboard_paste_mode ?? clipboardPasteMode,
           auto_check_updates: next.auto_check_updates ?? autoCheckUpdates,
+          screenshot_confirm_action:
+            next.screenshot_confirm_action ?? shotConfirmAction,
         },
       };
       await invoke("save_config", { config: updated });
@@ -166,7 +171,7 @@ export function SettingsPage({
         }
       }
     },
-    [config, theme, accent, screenshotDir, clipboardLimit, launchOnStartup, panelAlwaysOnTop, searchScanDirs, hideOnBlur, clipboardIgnoreApps, clipboardPasteMode, autoCheckUpdates],
+    [config, theme, accent, screenshotDir, clipboardLimit, launchOnStartup, panelAlwaysOnTop, searchScanDirs, hideOnBlur, clipboardIgnoreApps, clipboardPasteMode, autoCheckUpdates, shotConfirmAction],
   );
 
   const applyHotkeys = useCallback(
@@ -377,6 +382,18 @@ export function SettingsPage({
     }
   };
 
+  const onShotConfirmActionChange = async (mode: string) => {
+    setError(null);
+    setShotConfirmAction(mode);
+    try {
+      await persistGeneral({ screenshot_confirm_action: mode });
+      setStatus(mode === "copy_save" ? "确认后将复制并保存" : "确认后仅复制");
+    } catch (e) {
+      setError(errMsg(e));
+      setShotConfirmAction(mode === "copy_save" ? "copy" : "copy_save");
+    }
+  };
+
   const onIgnoreAppsBlur = async () => {
     setError(null);
     try {
@@ -566,6 +583,7 @@ export function SettingsPage({
       setHideOnBlur(cfg.settings.hide_on_blur !== false);
       setClipboardIgnoreApps((cfg.settings.clipboard_ignore_apps ?? []).join("\n"));
       setClipboardPasteMode(cfg.settings.clipboard_paste_mode || "auto");
+      setShotConfirmAction(cfg.settings.screenshot_confirm_action || "copy");
       setAccent(cfg.accent || "");
       setAutoCheckUpdates(cfg.settings.auto_check_updates !== false);
       setUpdateInfo(null);
@@ -798,6 +816,20 @@ export function SettingsPage({
                 浏览…
               </button>
             </div>
+          </div>
+          <div className="settings-field">
+            <label htmlFor="shot-confirm-action">截图确认动作</label>
+            <select
+              id="shot-confirm-action"
+              value={shotConfirmAction}
+              onChange={(e) => void onShotConfirmActionChange(e.target.value)}
+            >
+              <option value="copy">复制并关闭</option>
+              <option value="copy_save">复制并同时保存</option>
+            </select>
+            <p className="settings-hint">
+              Enter / 双击确认选区时执行的动作；Ctrl+S 与「保存」按钮始终保存
+            </p>
           </div>
           <div className="settings-field">
             <label>额外扫描目录</label>

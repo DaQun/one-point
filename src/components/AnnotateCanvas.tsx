@@ -12,7 +12,14 @@ import {
 } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
-export type AnnotateTool = "rect" | "arrow" | "text" | "mosaic";
+export type AnnotateTool =
+  | "rect"
+  | "arrow"
+  | "text"
+  | "mosaic"
+  | "pen"
+  | "highlight"
+  | "number";
 
 export interface AnnotateCanvasProps {
   /** Absolute filesystem path of the source PNG. */
@@ -35,10 +42,14 @@ export interface AnnotateCanvasHandle {
   redo: () => void;
   copy: () => void;
   save: () => void;
+  /** Export the composited (base + annotations) image as a temp PNG path. */
+  exportPng: () => Promise<string>;
 }
 
 const STROKE = "#ff4d4f";
+const HIGHLIGHT_COLOR = "rgba(255, 214, 0, 0.42)";
 const LINE_WIDTH_CSS = 3;
+const HIGHLIGHT_WIDTH_CSS = 22;
 const MOSAIC_BLOCK_CSS = 12;
 const FONT_SIZE_CSS = 20;
 const IPC_TIMEOUT_MS = 15_000;
@@ -49,6 +60,9 @@ const TOOLS: { id: AnnotateTool; label: string; icon: string; shortcut: string }
   { id: "arrow", label: "箭头", icon: "↗", shortcut: "A / 2" },
   { id: "text", label: "文字", icon: "T", shortcut: "T / 3" },
   { id: "mosaic", label: "马赛克", icon: "▦", shortcut: "M / 4" },
+  { id: "pen", label: "画笔", icon: "✎", shortcut: "P / 5" },
+  { id: "highlight", label: "高亮", icon: "▬", shortcut: "H / 6" },
+  { id: "number", label: "序号", icon: "①", shortcut: "N / 7" },
 ];
 
 interface Point {
@@ -67,13 +81,18 @@ interface CanvasMetrics {
   lineWidth: number;
   fontSize: number;
   mosaicBlock: number;
+  highlightWidth: number;
+  numberRadius: number;
 }
 
 type AnnotationCommand =
   | { kind: "rect"; from: Point; to: Point; lineWidth: number }
   | { kind: "arrow"; from: Point; to: Point; lineWidth: number }
   | { kind: "text"; at: Point; value: string; fontSize: number }
-  | { kind: "mosaic"; rect: PixelRect; block: number };
+  | { kind: "mosaic"; rect: PixelRect; block: number }
+  | { kind: "pen"; points: Point[]; lineWidth: number }
+  | { kind: "highlight"; points: Point[]; lineWidth: number }
+  | { kind: "number"; at: Point; value: number; radius: number; fontSize: number };
 
 type PreviewCommand = Exclude<AnnotationCommand, { kind: "text" }>;
 
@@ -108,6 +127,8 @@ function canvasMetrics(canvas: HTMLCanvasElement): CanvasMetrics {
     lineWidth: Math.max(2, Math.round(LINE_WIDTH_CSS * scale)),
     fontSize: Math.max(14, Math.round(FONT_SIZE_CSS * scale)),
     mosaicBlock: Math.max(4, Math.round(MOSAIC_BLOCK_CSS * scale)),
+    highlightWidth: Math.max(10, Math.round(HIGHLIGHT_WIDTH_CSS * scale)),
+    numberRadius: Math.max(11, Math.round(FONT_SIZE_CSS * 0.72 * scale)),
   };
 }
 
@@ -236,6 +257,54 @@ function applyMosaic(
   target.putImageData(pixels, rect.x, rect.y);
 }
 
+function drawPolyline(
+  ctx: CanvasRenderingContext2D,
+  points: Point[],
+  lineWidth: number,
+  strokeStyle: string,
+) {
+  if (!points.length) return;
+  ctx.save();
+  ctx.strokeStyle = strokeStyle;
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  if (points.length === 1) {
+    // A click without movement still leaves a visible dot.
+    ctx.fillStyle = strokeStyle;
+    ctx.beginPath();
+    ctx.arc(points[0]!.x, points[0]!.y, lineWidth / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  ctx.beginPath();
+  ctx.moveTo(points[0]!.x, points[0]!.y);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i]!.x, points[i]!.y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawNumberBadge(
+  ctx: CanvasRenderingContext2D,
+  at: Point,
+  value: number,
+  radius: number,
+  fontSize: number,
+) {
+  ctx.save();
+  ctx.fillStyle = STROKE;
+  ctx.beginPath();
+  ctx.arc(at.x, at.y, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `bold ${fontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(String(value), at.x, at.y + fontSize * 0.05);
+  ctx.restore();
+}
+
 function drawCommand(
   ctx: CanvasRenderingContext2D,
   base: HTMLImageElement,
@@ -248,6 +317,21 @@ function drawCommand(
       break;
     case "arrow":
       drawArrow(ctx, command.from, command.to, command.lineWidth);
+      break;
+    case "pen":
+      drawPolyline(ctx, command.points, command.lineWidth, STROKE);
+      break;
+    case "highlight":
+      drawPolyline(ctx, command.points, command.lineWidth, HIGHLIGHT_COLOR);
+      break;
+    case "number":
+      drawNumberBadge(
+        ctx,
+        command.at,
+        command.value,
+        command.radius,
+        command.fontSize,
+      );
       break;
     case "text":
       ctx.save();
@@ -340,6 +424,7 @@ export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasPro
   const historyRef = useRef<AnnotationCommand[]>([]);
   const redoRef = useRef<AnnotationCommand[]>([]);
   const dragOriginRef = useRef<Point | null>(null);
+  const freehandRef = useRef<Point[]>([]);
   const pendingPreviewRef = useRef<Point | null>(null);
   const previewFrameRef = useRef<number | null>(null);
   const textAnchorRef = useRef<Point | null>(null);
@@ -348,6 +433,15 @@ export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasPro
   const textInputRef = useRef<HTMLInputElement>(null);
   const textComposingRef = useRef(false);
   const busyRef = useRef(false);
+  const confirmSaveRef = useRef(false);
+
+  useEffect(() => {
+    invoke<{ settings?: { screenshot_confirm_action?: string } }>("get_config")
+      .then((cfg) => {
+        confirmSaveRef.current = cfg.settings?.screenshot_confirm_action === "copy_save";
+      })
+      .catch(() => undefined);
+  }, []);
 
   const [internalTool, setInternalTool] = useState<AnnotateTool>(initialTool);
   const [ready, setReady] = useState(false);
@@ -483,6 +577,7 @@ export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasPro
     historyRef.current = [];
     redoRef.current = [];
     dragOriginRef.current = null;
+    freehandRef.current = [];
     textAnchorRef.current = null;
     scratchRef.current = null;
     updateTextDraft(null);
@@ -593,6 +688,12 @@ export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasPro
           rect: normalizedRect(from, to, canvas.width, canvas.height),
           block: metrics.mosaicBlock,
         });
+      } else if (tool === "pen" || tool === "highlight") {
+        setPreview({
+          kind: tool,
+          points: [...freehandRef.current],
+          lineWidth: tool === "pen" ? metrics.lineWidth : metrics.highlightWidth,
+        });
       }
     },
     [tool],
@@ -636,6 +737,30 @@ export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasPro
       return;
     }
 
+    if (tool === "number") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (textDraftRef.current) commitText();
+      const metrics = canvasMetrics(canvas);
+      // Counting from history (not a counter) keeps numbers correct after undo.
+      const value = historyRef.current.filter((c) => c.kind === "number").length + 1;
+      setPreview(null);
+      commitCommand({
+        kind: "number",
+        at: point,
+        value,
+        radius: metrics.numberRadius,
+        fontSize: metrics.fontSize,
+      });
+      return;
+    }
+
+    if (tool === "pen" || tool === "highlight") {
+      event.preventDefault();
+      event.stopPropagation();
+      freehandRef.current = [point];
+    }
+
     clearPreviewFrame();
     canvas.setPointerCapture(event.pointerId);
     dragOriginRef.current = point;
@@ -647,12 +772,21 @@ export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasPro
     const origin = dragOriginRef.current;
     const canvas = canvasRef.current;
     if (!origin || !canvas || tool === "text") return;
-    queuePreview(canvasPoint(canvas, event.clientX, event.clientY));
+    const point = canvasPoint(canvas, event.clientX, event.clientY);
+    if (tool === "pen" || tool === "highlight") {
+      const points = freehandRef.current;
+      const last = points[points.length - 1];
+      // Sub-pixel filtering keeps the command small without visible flattening.
+      if (!last || Math.hypot(point.x - last.x, point.y - last.y) >= 2) points.push(point);
+    }
+    queuePreview(point);
   };
 
   const finishDrag = (event?: ReactPointerEvent<HTMLCanvasElement>, commit = false) => {
     const origin = dragOriginRef.current;
     const canvas = canvasRef.current;
+    const freehand = freehandRef.current;
+    freehandRef.current = [];
     clearPreviewFrame();
     setPreview(null);
     dragOriginRef.current = null;
@@ -667,6 +801,15 @@ export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasPro
 
     const point = canvasPoint(canvas, event.clientX, event.clientY);
     const metrics = canvasMetrics(canvas);
+
+    if (tool === "pen" || tool === "highlight") {
+      const width = tool === "pen" ? metrics.lineWidth : metrics.highlightWidth;
+      if (tool === "pen" ? freehand.length >= 1 : freehand.length >= 2) {
+        commitCommand({ kind: tool, points: freehand, lineWidth: width });
+      }
+      return;
+    }
+
     const minimum = Math.max(2, metrics.lineWidth);
     if (Math.abs(point.x - origin.x) < minimum && Math.abs(point.y - origin.y) < minimum) return;
 
@@ -752,6 +895,21 @@ export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasPro
         "复制到剪贴板",
       );
       setStatus("已复制到剪贴板");
+      if (confirmSaveRef.current) {
+        try {
+          const destination = await withTimeout(
+            invoke<string>("save_screenshot", {
+              tempPath: path,
+              destDir: null,
+            }),
+            "保存截图",
+            SAVE_TIMEOUT_MS,
+          );
+          setStatus(`已复制并保存：${destination}`);
+        } catch (saveErr) {
+          setStatus(errMsg(saveErr) || "已复制，但保存失败");
+        }
+      }
       await closeAfterSuccess(280);
     } catch (error) {
       setStatus(errMsg(error) || "复制失败");
@@ -799,6 +957,7 @@ export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasPro
       save: () => {
         void onSave();
       },
+      exportPng: () => exportTempPng(),
     }),
     [onCopy, onRedo, onSave, onUndo, selectTool],
   );
@@ -889,6 +1048,15 @@ export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasPro
         m: "mosaic",
         M: "mosaic",
         "4": "mosaic",
+        p: "pen",
+        P: "pen",
+        "5": "pen",
+        h: "highlight",
+        H: "highlight",
+        "6": "highlight",
+        n: "number",
+        N: "number",
+        "7": "number",
       };
       const selected = next[event.key];
       if (selected) {
@@ -1071,6 +1239,15 @@ export const AnnotateCanvas = forwardRef<AnnotateCanvasHandle, AnnotateCanvasPro
                   fill="none"
                   stroke={STROKE}
                   strokeWidth={preview.lineWidth}
+                />
+              ) : preview.kind === "pen" || preview.kind === "highlight" ? (
+                <polyline
+                  points={preview.points.map((p) => `${p.x},${p.y}`).join(" ")}
+                  fill="none"
+                  stroke={preview.kind === "pen" ? STROKE : HIGHLIGHT_COLOR}
+                  strokeWidth={preview.lineWidth}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                 />
               ) : preview.kind === "mosaic" && previewRect ? (
                 <g className="annotate__mosaic-frame">

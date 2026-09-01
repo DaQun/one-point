@@ -23,6 +23,11 @@ pub const CATALOG: &[ActionMeta] = &[
         aliases: "screenshot capture 截屏",
     },
     ActionMeta {
+        id: ActionId::ScreenshotDelay,
+        label: "延迟截图",
+        aliases: "delay screenshot timer 延迟 截屏",
+    },
+    ActionMeta {
         id: ActionId::Draft,
         label: "草稿",
         aliases: "draft note 便签 笔记",

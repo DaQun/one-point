@@ -17,7 +17,7 @@ pub struct NavigatePayload {
 fn action_view(action: &ActionId) -> Option<&'static str> {
     match action {
         ActionId::Clipboard => Some("clipboard"),
-        ActionId::Screenshot => Some("screenshot"),
+        ActionId::Screenshot | ActionId::ScreenshotDelay => Some("screenshot"),
         ActionId::Draft => Some("draft"),
         _ => None,
     }
@@ -50,7 +50,7 @@ fn action_open_target(action: &ActionId) -> Option<&'static str> {
         ActionId::Notepad => Some("notepad"),
         ActionId::ControlPanel => Some("control"),
         ActionId::Explorer => Some("explorer"),
-        ActionId::Clipboard | ActionId::Screenshot | ActionId::Draft => None,
+        ActionId::Clipboard | ActionId::Screenshot | ActionId::ScreenshotDelay | ActionId::Draft => None,
     }
 }
 
@@ -158,8 +158,9 @@ pub fn run_binding(app: &AppHandle, binding: &Binding) -> Result<(), String> {
 
 fn execute_action_inner(app: &AppHandle, action: &ActionId) -> Result<(), String> {
     // Screenshot uses a dedicated fullscreen overlay window (not main view).
-    if matches!(action, ActionId::Screenshot) {
-        return crate::commands::shot_cmd::start_screenshot_background(app);
+    if matches!(action, ActionId::Screenshot | ActionId::ScreenshotDelay) {
+        let delay_secs = u64::from(matches!(action, ActionId::ScreenshotDelay)) * 3;
+        return crate::commands::shot_cmd::start_screenshot_background(app, delay_secs);
     }
 
     // External system / Settings shortcuts: open target and hide launcher.

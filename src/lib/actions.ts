@@ -24,6 +24,13 @@ export const ACTION_OPTIONS: readonly ActionOption[] = [
   // 一点
   { id: "clipboard", label: "剪贴历史", group: "app", glyph: "📋" },
   { id: "screenshot", label: "截图", group: "app", glyph: "📷" },
+  {
+    id: "screenshot_delay",
+    label: "延迟截图",
+    desc: "3 秒后冻结画面，可先打开菜单 / tooltip",
+    group: "app",
+    glyph: "⏱",
+  },
   { id: "draft", label: "草稿", group: "app", glyph: "Aa" },
   // Windows 设置
   {

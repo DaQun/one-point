@@ -48,7 +48,7 @@ function glyphClass(binding?: Binding): string {
       return "kf-key__glyph--url";
     case "action":
       if (binding.action === "clipboard") return "kf-key__glyph--clip";
-      if (binding.action === "screenshot") return "kf-key__glyph--shot";
+      if (binding.action === "screenshot" || binding.action === "screenshot_delay") return "kf-key__glyph--shot";
       if (binding.action === "draft") return "kf-key__glyph--draft";
       if (binding.action?.startsWith("settings_")) return "kf-key__glyph--settings";
       return "kf-key__glyph--action";

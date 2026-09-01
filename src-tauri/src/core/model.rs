@@ -15,6 +15,8 @@ pub enum ActionId {
     // —— 一点内置 UI ——
     Clipboard,
     Screenshot,
+    /// Freeze the screen ~3s later so menus / tooltips can be opened first.
+    ScreenshotDelay,
     Draft,
     // —— Windows 设置（ms-settings:）——
     /// 设置首页
@@ -132,6 +134,10 @@ fn default_clipboard_paste_mode() -> String {
     "auto".into()
 }
 
+fn default_screenshot_confirm_action() -> String {
+    "copy".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GeneralSettings {
     pub clipboard_limit: u32,
@@ -155,6 +161,9 @@ pub struct GeneralSettings {
     /// Check the update feed for a newer version at startup.
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
+    /// Confirm action after a selection: "copy" = copy only, "copy_save" = also save.
+    #[serde(default = "default_screenshot_confirm_action")]
+    pub screenshot_confirm_action: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -190,6 +199,7 @@ impl AppConfig {
                 clipboard_ignore_apps: default_clipboard_ignore_apps(),
                 clipboard_paste_mode: default_clipboard_paste_mode(),
                 auto_check_updates: true,
+                screenshot_confirm_action: default_screenshot_confirm_action(),
             },
         }
     }

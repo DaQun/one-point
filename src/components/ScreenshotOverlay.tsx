@@ -38,7 +38,13 @@ const DIRECT_ANNOTATE_TOOLS: {
   { id: "arrow", label: "箭头", icon: "↗", shortcut: "A" },
   { id: "text", label: "文字", icon: "T", shortcut: "T" },
   { id: "mosaic", label: "马赛克", icon: "▦", shortcut: "M" },
+  { id: "pen", label: "画笔", icon: "✎", shortcut: "P" },
+  { id: "highlight", label: "高亮", icon: "▬", shortcut: "H" },
+  { id: "number", label: "序号", icon: "①", shortcut: "N" },
 ];
+
+/** Source pixels sampled by the color picker magnifier (9×9 → zoomed 12×). */
+const PICKER_SAMPLE = 9;
 
 /** Normalized rect: x,y,w,h each in [0,1]. */
 interface NormRect {
@@ -542,8 +548,16 @@ export function ScreenshotOverlay() {
   const [, setSnapWindows] = useState<NormRect[]>([]);
   /** Window under cursor while hunting (select phase only). */
   const [hoverSnap, setHoverSnap] = useState<NormRect | null>(null);
+  const [pickerMode, setPickerMode] = useState(false);
+  const [picker, setPicker] = useState<{ hex: string; x: number; y: number } | null>(
+    null,
+  );
 
   const overlayRef = useRef<HTMLDivElement>(null);
+  const pickerImgRef = useRef<HTMLImageElement | null>(null);
+  const pickerSampleRef = useRef<HTMLCanvasElement | null>(null);
+  const pickerMagRef = useRef<HTMLCanvasElement>(null);
+  const pickerHexRef = useRef<string | null>(null);
   const annotateCanvasRef = useRef<AnnotateCanvasHandle>(null);
   const shiftRef = useRef(false);
   const draggingRef = useRef(false);
@@ -564,6 +578,15 @@ export function ScreenshotOverlay() {
   const captureVersionRef = useRef(0);
   const busyRef = useRef(false);
   const pixelRef = useRef({ w: 0, h: 0 });
+  const confirmSaveRef = useRef(false);
+
+  useEffect(() => {
+    invoke<{ settings?: { screenshot_confirm_action?: string } }>("get_config")
+      .then((cfg) => {
+        confirmSaveRef.current = cfg.settings?.screenshot_confirm_action === "copy_save";
+      })
+      .catch(() => undefined);
+  }, []);
   /** Latest freeze path for same-session re-emit dedupe. */
   const freezePathRef = useRef<string | null>(null);
   const snapWindowsRef = useRef<NormRect[]>([]);
@@ -1036,6 +1059,23 @@ export function ScreenshotOverlay() {
       );
       if (captureVersion !== captureVersionRef.current) return;
       setStatus("已复制到剪贴板");
+      if (confirmSaveRef.current) {
+        try {
+          const dest = await withTimeout(
+            invoke<string>("save_screenshot", {
+              tempPath: path,
+              destDir: null,
+            }),
+            "保存截图",
+            SAVE_TIMEOUT_MS,
+          );
+          if (captureVersion !== captureVersionRef.current) return;
+          setStatus(`已复制并保存：${dest}`);
+        } catch (saveErr) {
+          if (captureVersion !== captureVersionRef.current) return;
+          setStatus(errorMessage(saveErr, "已复制，但保存失败"));
+        }
+      }
       await finishOperation(expectedFreezePath, captureVersion, 180);
     } catch (e) {
       if (captureVersion !== captureVersionRef.current) return;
@@ -1107,12 +1147,181 @@ export function ScreenshotOverlay() {
     resetSelectionOnly();
   }, [resetSelectionOnly]);
 
+  // The overlay covers the whole virtual desktop, so its physical bounds map
+  // norm coords → desktop pixels (works across monitors with mixed DPI).
+  const pinAtPath = useCallback(async (path: string, target: NormRect) => {
+    const win = getCurrentWindow();
+    const [pos, size] = await Promise.all([win.outerPosition(), win.outerSize()]);
+    const x = pos.x + Math.round(target.x * size.width);
+    const y = pos.y + Math.round(target.y * size.height);
+    const width = Math.max(24, Math.round(target.w * size.width));
+    const height = Math.max(24, Math.round(target.h * size.height));
+    await withTimeout(
+      invoke("pin_screenshot", { path, x, y, width, height }),
+      "贴图",
+    );
+  }, []);
+
+  const onPin = useCallback(async () => {
+    if (!rect || busyRef.current) return;
+    const expectedFreezePath = freezePathRef.current;
+    if (!expectedFreezePath) {
+      setStatus("冻结画面已失效，请重新截图");
+      return;
+    }
+    updateBusy(true);
+    setStatus(null);
+    const captureVersion = ++captureVersionRef.current;
+    try {
+      const path = tempPath ?? (await cropFromRect(rect, expectedFreezePath));
+      if (captureVersion !== captureVersionRef.current) return;
+      await pinAtPath(path, rect);
+      if (captureVersion !== captureVersionRef.current) return;
+      setStatus("已钉到屏幕");
+      await finishOperation(expectedFreezePath, captureVersion, 180);
+    } catch (e) {
+      if (captureVersion !== captureVersionRef.current) return;
+      setStatus(errorMessage(e, "贴图失败"));
+    } finally {
+      if (captureVersion === captureVersionRef.current) updateBusy(false);
+    }
+  }, [rect, tempPath, cropFromRect, pinAtPath, finishOperation, updateBusy]);
+
+  const onPinAnnotated = useCallback(async () => {
+    if (!rect || busyRef.current) return;
+    const expectedFreezePath = freezePathRef.current;
+    if (!expectedFreezePath) {
+      setStatus("冻结画面已失效，请重新截图");
+      return;
+    }
+    updateBusy(true);
+    setStatus(null);
+    const captureVersion = ++captureVersionRef.current;
+    try {
+      const path = await annotateCanvasRef.current!.exportPng();
+      if (captureVersion !== captureVersionRef.current) return;
+      await pinAtPath(path, rect);
+      if (captureVersion !== captureVersionRef.current) return;
+      setStatus("已钉到屏幕");
+      await finishOperation(expectedFreezePath, captureVersion, 180);
+    } catch (e) {
+      if (captureVersion !== captureVersionRef.current) return;
+      setStatus(errorMessage(e, "贴图失败"));
+    } finally {
+      if (captureVersion === captureVersionRef.current) updateBusy(false);
+    }
+  }, [rect, pinAtPath, finishOperation, updateBusy]);
+
+  const exitPicker = useCallback(() => {
+    setPickerMode(false);
+    setPicker(null);
+    pickerHexRef.current = null;
+  }, []);
+
+  const enterPicker = useCallback(async () => {
+    if (busyRef.current) return;
+    const freeze = freezePathRef.current;
+    if (!freeze) {
+      setStatus("冻结画面已失效，请重新截图");
+      return;
+    }
+    try {
+      let img = pickerImgRef.current;
+      if (!img || img.dataset.src !== freeze) {
+        img = new Image();
+        img.crossOrigin = "anonymous";
+        img.dataset.src = freeze;
+        img.src = convertFileSrc(freeze);
+        await new Promise<void>((resolve, reject) => {
+          img!.onload = () => resolve();
+          img!.onerror = () => reject(new Error("加载冻结画面失败"));
+        });
+        pickerImgRef.current = img;
+      }
+      setPicker(null);
+      pickerHexRef.current = null;
+      setPickerMode(true);
+    } catch (e) {
+      setStatus(errorMessage(e, "取色失败"));
+    }
+  }, [setStatus]);
+
+  const onPickerMove = useCallback((clientX: number, clientY: number) => {
+    const img = pickerImgRef.current;
+    const mag = pickerMagRef.current;
+    if (!img || !img.naturalWidth || !mag) return;
+    const fx = Math.max(
+      0,
+      Math.min(
+        img.naturalWidth - 1,
+        Math.floor((clientX / Math.max(window.innerWidth, 1)) * img.naturalWidth),
+      ),
+    );
+    const fy = Math.max(
+      0,
+      Math.min(
+        img.naturalHeight - 1,
+        Math.floor((clientY / Math.max(window.innerHeight, 1)) * img.naturalHeight),
+      ),
+    );
+    const half = PICKER_SAMPLE >> 1;
+    const sx = Math.max(0, Math.min(img.naturalWidth - PICKER_SAMPLE, fx - half));
+    const sy = Math.max(0, Math.min(img.naturalHeight - PICKER_SAMPLE, fy - half));
+
+    let sample = pickerSampleRef.current;
+    if (!sample) {
+      sample = document.createElement("canvas");
+      sample.width = PICKER_SAMPLE;
+      sample.height = PICKER_SAMPLE;
+      pickerSampleRef.current = sample;
+    }
+    const sctx = sample.getContext("2d", { willReadFrequently: true });
+    const mctx = mag.getContext("2d");
+    if (!sctx || !mctx) return;
+    sctx.drawImage(img, sx, sy, PICKER_SAMPLE, PICKER_SAMPLE, 0, 0, PICKER_SAMPLE, PICKER_SAMPLE);
+    const px = sctx.getImageData(fx - sx, fy - sy, 1, 1).data;
+    const hex = `#${[px[0], px[1], px[2]]
+      .map((v) => (v ?? 0).toString(16).padStart(2, "0"))
+      .join("")}`.toUpperCase();
+    pickerHexRef.current = hex;
+
+    mctx.imageSmoothingEnabled = false;
+    mctx.clearRect(0, 0, mag.width, mag.height);
+    mctx.drawImage(sample, 0, 0, mag.width, mag.height);
+    const zoom = mag.width / PICKER_SAMPLE;
+    mctx.strokeStyle = "rgba(255,255,255,0.9)";
+    mctx.lineWidth = 1;
+    mctx.strokeRect((fx - sx) * zoom + 0.5, (fy - sy) * zoom + 0.5, zoom - 1, zoom - 1);
+    setPicker({ hex, x: clientX, y: clientY });
+  }, []);
+
+  const commitPicker = useCallback(async () => {
+    const hex = pickerHexRef.current;
+    if (!hex) return;
+    exitPicker();
+    try {
+      await withTimeout(invoke("copy_text_to_clipboard", { text: hex }), "复制颜色");
+      setStatus(`已复制 ${hex}`);
+    } catch (e) {
+      setStatus(errorMessage(e, "复制颜色失败"));
+    }
+  }, [exitPicker, setStatus]);
+
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (
         phase === "annotate" &&
         (ev.target as HTMLElement | null)?.closest?.(".annotate__text-input")
       ) {
+        return;
+      }
+
+      if (pickerMode) {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          exitPicker();
+        }
         return;
       }
 
@@ -1183,6 +1392,12 @@ export function ScreenshotOverlay() {
           T: "text",
           m: "mosaic",
           M: "mosaic",
+          p: "pen",
+          P: "pen",
+          h: "highlight",
+          H: "highlight",
+          n: "number",
+          N: "number",
         };
         const selectedTool = directTool[ev.key];
         if (!selectedTool) return;
@@ -1192,7 +1407,7 @@ export function ScreenshotOverlay() {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [closeOverlay, phase, busy, onCopy, onSave, onAnnotate, rect, pixelW]);
+  }, [closeOverlay, phase, busy, onCopy, onSave, onAnnotate, rect, pixelW, pickerMode, exitPicker]);
 
   const updateHoverSnap = useCallback((p: { x: number; y: number }) => {
     const hit = resolveSnapAt(p, snapWindowsRef.current, null);
@@ -1833,6 +2048,30 @@ export function ScreenshotOverlay() {
                   type="button"
                   className="shot-tb-btn"
                   disabled={busy}
+                  title="取色（复制 HEX）"
+                  onClick={() => void enterPicker()}
+                >
+                  <span className="shot-tb-btn__icon" aria-hidden>
+                    🎨
+                  </span>
+                  <span className="shot-tb-btn__label">取色</span>
+                </button>
+                <button
+                  type="button"
+                  className="shot-tb-btn"
+                  disabled={busy}
+                  title="钉在屏幕上"
+                  onClick={() => void onPin()}
+                >
+                  <span className="shot-tb-btn__icon" aria-hidden>
+                    📌
+                  </span>
+                  <span className="shot-tb-btn__label">钉图</span>
+                </button>
+                <button
+                  type="button"
+                  className="shot-tb-btn"
+                  disabled={busy}
                   title="重选 (右键)"
                   onClick={onReselect}
                 >
@@ -1959,6 +2198,16 @@ export function ScreenshotOverlay() {
               type="button"
               className="shot-tb-btn"
               disabled={busy}
+              title="钉在屏幕上"
+              onClick={() => void onPinAnnotated()}
+            >
+              <span className="shot-tb-btn__icon" aria-hidden>📌</span>
+              <span className="shot-tb-btn__label">钉图</span>
+            </button>
+            <button
+              type="button"
+              className="shot-tb-btn"
+              disabled={busy}
               title="返回选区"
               onClick={onAnnotateBack}
             >
@@ -1986,6 +2235,49 @@ export function ScreenshotOverlay() {
             </button>
           </div>
         </>
+      ) : null}
+
+      {pickerMode ? (
+        <div
+          className="shot-picker"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            void commitPicker();
+          }}
+          onPointerMove={(event) => onPickerMove(event.clientX, event.clientY)}
+        >
+          <canvas
+            ref={pickerMagRef}
+            width={108}
+            height={108}
+            className="shot-picker__lens"
+            style={
+              picker
+                ? {
+                    left: Math.min(picker.x + 18, window.innerWidth - 124),
+                    top: Math.min(picker.y + 18, window.innerHeight - 124),
+                    visibility: "visible",
+                  }
+                : { visibility: "hidden" }
+            }
+          />
+          {picker ? (
+            <div
+              className="shot-picker__chip"
+              style={{
+                left: Math.min(picker.x + 18, window.innerWidth - 190),
+                top: Math.min(picker.y + 138, window.innerHeight - 40),
+              }}
+            >
+              <span className="shot-picker__swatch" style={{ background: picker.hex }} />
+              <span className="shot-picker__hex">{picker.hex}</span>
+              <span className="shot-picker__hint">点击复制 · Esc 退出</span>
+            </div>
+          ) : (
+            <p className="shot-picker__idle">移动到要取色的位置…</p>
+          )}
+        </div>
       ) : null}
 
       {busy && phase !== "annotate" ? (
