@@ -1,6 +1,6 @@
 [package]
 name = "onepoint"
-version = "0.1.1"
+version = "0.1.2"
 description = "一点 — Windows launcher"
 authors = ["vkr"]
 edition = "2021"

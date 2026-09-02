@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "一点",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "identifier": "me.vkr.onepoint",
   "build": {
     "beforeDevCommand": "npm run dev",
