@@ -9,7 +9,7 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State,
+    AppHandle, Emitter, Manager,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
@@ -179,10 +179,4 @@ pub fn set_tooltip(app: &AppHandle, text: &str) {
     if let Some(icon) = guard.as_ref() {
         let _ = icon.set_tooltip(Some(text));
     }
-}
-
-/// Optional accessor (for future use).
-#[allow(dead_code)]
-pub fn tray_icon(state: State<'_, TrayState>) -> bool {
-    state.icon.lock().map(|g| g.is_some()).unwrap_or(false)
 }

@@ -105,50 +105,6 @@ html.shot-root #root {
   overflow: hidden;
 }
 
-/* —— titlebar (frameless drag) —— */
-.titlebar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 36px;
-  margin: 0 -0.85rem 0.5rem;
-  padding: 0 0.75rem 0 1rem;
-  background: var(--bg-elevated);
-  border-bottom: 1px solid var(--cell-border);
-  user-select: none;
-  cursor: default;
-}
-
-.titlebar__title {
-  font-weight: 600;
-  font-size: 0.95rem;
-  letter-spacing: 0.04em;
-  flex-shrink: 0;
-}
-
-/* Spacer carries data-tauri-drag-region; actions stay outside. */
-.titlebar__drag {
-  flex: 1;
-  align-self: stretch;
-  min-width: 0.5rem;
-  cursor: default;
-}
-
-.titlebar__actions {
-  display: flex;
-  gap: 0.35rem;
-  flex-shrink: 0;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
-
-.titlebar__btn {
-  padding: 0.2em 0.65em;
-  font-size: 0.85em;
-  min-width: 2em;
-  box-shadow: none;
-}
-
 /* —— first-run —— */
 .first-run-banner {
   display: flex;
@@ -1709,19 +1665,6 @@ html.shot-root #root {
   font-weight: 600;
 }
 
-/* —— settings / placeholders —— */
-.view-settings,
-.view-placeholder {
-  padding: 1rem 0.5rem;
-  text-align: center;
-}
-
-.view-settings p,
-.view-placeholder p {
-  opacity: 0.85;
-  font-size: 0.95rem;
-}
-
 .kf-shell:has(.settings-page) {
   background: var(--bg);
   color: var(--fg);
@@ -2628,18 +2571,6 @@ body.shot-selected #op-native-snap-chip {
   pointer-events: auto;
 }
 
-/* Legacy float toolbar (monitor / fallback) */
-.shot-toolbar--float {
-  position: fixed;
-  z-index: 5;
-  pointer-events: auto;
-  padding: 0.35rem 0.45rem;
-  border-radius: 8px;
-  background: rgba(28, 32, 40, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
-}
-
 /* WeChat-style compact action bar under selection */
 .shot-toolbar--wx {
   position: fixed;
@@ -3386,30 +3317,6 @@ body.is-key-dragging * {
   box-sizing: border-box;
 }
 
-/*
- * Nuclear hide: older WebView sessions may still mount .kf-drag-banner.
- * It must never take layout space (was a full-height left column).
- */
-.kf-drag-banner,
-[class*="kf-drag-banner"] {
-  display: none !important;
-  visibility: hidden !important;
-  position: fixed !important;
-  left: -10000px !important;
-  top: 0 !important;
-  width: 0 !important;
-  height: 0 !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  overflow: hidden !important;
-  border: none !important;
-  opacity: 0 !important;
-  pointer-events: none !important;
-  flex: 0 0 0 !important;
-  max-width: 0 !important;
-  max-height: 0 !important;
-}
-
 /* Floating ghost that follows the pointer — only drag chrome */
 .kf-drag-ghost {
   position: fixed;
@@ -4073,16 +3980,6 @@ body.is-key-dragging * {
   flex-shrink: 0;
 }
 
-/* Stale webview may still mount the old footer icon buttons. */
-.kf-dock__footer-actions,
-.kf-icon-btn {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
-  overflow: hidden !important;
-  pointer-events: none !important;
-}
-
 .kf-dock__hint {
   font-size: 0.74rem;
   color: #64748b;
@@ -4232,11 +4129,6 @@ body.is-key-dragging * {
   .kf-quick-modal__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
-
-/* Hide old chrome on home */
-.kf-shell--home .titlebar {
-  display: none;
 }
 
 /* Responsive */

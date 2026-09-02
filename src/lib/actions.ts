@@ -158,7 +158,3 @@ export function actionGlyph(id: ActionId | null | undefined): string {
   if (!id) return "⚡";
   return BY_ID.get(id)?.glyph ?? "⚡";
 }
-
-export function actionsInGroup(group: ActionGroupId): ActionOption[] {
-  return ACTION_OPTIONS.filter((a) => a.group === group);
-}

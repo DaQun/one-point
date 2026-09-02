@@ -15,7 +15,7 @@ import type { AppConfig } from "./lib/types";
 import appIcon from "./assets/app-icon.png";
 import "./App.css";
 
-type View = "panel" | "settings" | "clipboard" | "screenshot" | "draft" | string;
+type View = "panel" | "settings" | "clipboard" | "draft" | string;
 
 interface NavigatePayload {
   view?: string;
@@ -304,17 +304,6 @@ function MainApp() {
           />
         ) : view === "clipboard" ? (
           <ClipboardPanel onBack={() => setView("panel")} />
-        ) : view === "screenshot" ? (
-          <section className="view-placeholder">
-            <h2>截图</h2>
-            <p>正在打开全屏选区…</p>
-            <button type="button" onClick={openScreenshot}>
-              开始截图
-            </button>
-            <button type="button" onClick={() => setView("panel")}>
-              返回
-            </button>
-          </section>
         ) : view === "draft" ? (
           <DraftPanel onBack={() => setView("panel")} />
         ) : (

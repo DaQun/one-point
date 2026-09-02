@@ -35,6 +35,9 @@ src-tauri/gen
 .node-upgrade/
 tools/nodejs/
 
+# Local cargo config (linker tweaks, machine-specific)
+.cargo/
+
 # Superpowers / agent SDD working files
 .superpowers/
 

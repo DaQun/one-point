@@ -102,55 +102,6 @@ fn native_window_matches_rect(_win: &WebviewWindow, _bounds: CaptureBounds) -> b
 }
 
 #[cfg(windows)]
-#[allow(dead_code)]
-fn set_window_physical_rect_exact(
-    win: &WebviewWindow,
-    bounds: CaptureBounds,
-) -> Result<(), String> {
-    use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE};
-
-    let hwnd_raw = win
-        .hwnd()
-        .map_err(|e| format!("读取截图窗口句柄失败: {e}"))?;
-    let hwnd = hwnd_raw.0 as HWND;
-    if hwnd.is_null() {
-        return Err("截图窗口句柄无效".into());
-    }
-
-    let ok = unsafe {
-        SetWindowPos(
-            hwnd,
-            HWND_TOPMOST,
-            bounds.left,
-            bounds.top,
-            bounds.width as i32,
-            bounds.height as i32,
-            SWP_NOACTIVATE,
-        )
-    };
-    if ok == 0 {
-        return Err("Win32 调整截图窗口位置失败".into());
-    }
-    if !native_window_matches_rect(win, bounds) {
-        return Err(format!(
-            "截图窗口未贴合显示器边界：期望 {}x{}@({}, {})",
-            bounds.width, bounds.height, bounds.left, bounds.top
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-#[allow(dead_code)]
-fn set_window_physical_rect_exact(
-    _win: &WebviewWindow,
-    _bounds: CaptureBounds,
-) -> Result<(), String> {
-    Ok(())
-}
-
-#[cfg(windows)]
 fn set_window_client_rect_exact(win: &WebviewWindow, bounds: CaptureBounds) -> Result<(), String> {
     use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;

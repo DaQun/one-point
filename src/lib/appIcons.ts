@@ -120,10 +120,3 @@ export async function loadAppIconSrc(path: string): Promise<string | null> {
 export async function loadUrlIconSrc(url: string): Promise<string | null> {
   return loadIconSrc({ kind: "url", value: url });
 }
-
-/** Prefetch icons for a list of paths (best-effort, concurrent). */
-export function prefetchAppIcons(paths: string[]): void {
-  for (const p of paths) {
-    void loadAppIconSrc(p);
-  }
-}

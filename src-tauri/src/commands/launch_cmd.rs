@@ -16,7 +16,6 @@ pub struct NavigatePayload {
 fn action_view(action: &ActionId) -> Option<&'static str> {
     match action {
         ActionId::Clipboard => Some("clipboard"),
-        ActionId::Screenshot | ActionId::ScreenshotDelay => Some("screenshot"),
         ActionId::Draft => Some("draft"),
         _ => None,
     }
