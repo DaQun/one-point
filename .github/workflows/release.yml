@@ -56,4 +56,6 @@ jobs:
             默认唤起：`Alt+Space`。直达修饰键默认 `Ctrl`。
           releaseDraft: false
           prerelease: false
-          includeUpdaterJson: false
+          uploadUpdaterJson: false
+          # GitHub 会丢掉中文文件名，固定成 ASCII，和既有 v0.1.0/v0.1.1 一致。
+          releaseAssetNamePattern: OnePoint_[version]_[arch][setup][ext]
