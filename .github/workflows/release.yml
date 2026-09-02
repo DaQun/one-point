@@ -1,0 +1,59 @@
+# Windows NSIS 安装包 → GitHub Release
+#
+# 触发方式：
+#   1. 推送版本 tag：  git tag v0.1.3 && git push origin v0.1.3
+#   2. 手动运行：      GitHub → Actions → Release → Run workflow
+#
+# 本应用只做 Windows V1，因此只在 windows-latest 上构建。
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build and upload NSIS installer
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: 一点 v__VERSION__
+          releaseBody: |
+            Windows 安装包（NSIS，当前用户，无需管理员）。
+
+            下载 `*-setup.exe` 双击安装。需要 WebView2 运行时（Win10/11 通常已自带）。
+
+            默认唤起：`Alt+Space`。直达修饰键默认 `Ctrl`。
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: false

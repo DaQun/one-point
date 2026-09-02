@@ -42,7 +42,9 @@ Windows V1 启动器：`Alt+Space` 唤起 + 键位绑定直达 + 剪贴历史 + 
 
 ### 安装包（推荐）
 
-发布构建生成 NSIS 安装程序：
+从 [GitHub Releases](https://github.com/DaQun/one-point/releases) 下载 `*-setup.exe`。推送 `v*` tag 或在 Actions 里手动跑 **Release** 工作流，会自动构建并上传 NSIS 安装包。
+
+本机发布构建：
 
 ```powershell
 npm install
