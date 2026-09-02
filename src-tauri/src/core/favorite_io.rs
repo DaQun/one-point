@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -34,15 +35,26 @@ fn limit_items(items: &mut Vec<RecentLaunch>) {
 
 fn favorite_identity(item: &RecentLaunch) -> String {
     match item.kind {
-        RecentLaunchKind::Binding => format!(
-            "binding:{}:{}:{:?}:{:?}",
-            item.key.as_deref().unwrap_or("").trim().to_uppercase(),
-            item.path.as_deref().unwrap_or("").trim(),
-            item.binding_type,
-            item.action
+        RecentLaunchKind::Binding => {
+            let key = item.key.as_deref().unwrap_or("").trim().to_uppercase();
+            if !key.is_empty() {
+                return format!("binding:{key}");
+            }
+            format!("binding::{:?}:{:?}", item.binding_type, item.action)
+        }
+        RecentLaunchKind::App => format!(
+            "app:{}",
+            item.path.as_deref().unwrap_or("").trim().to_lowercase()
         ),
-        RecentLaunchKind::App => format!("app:{}", item.path.as_deref().unwrap_or("").trim()),
     }
+}
+
+/// Drop later copies of the same binding key / app path. Returns true if anything changed.
+pub fn compact_favorites(store: &mut RecentLaunchStore) -> bool {
+    let before = store.items.len();
+    let mut seen = HashSet::new();
+    store.items.retain(|item| seen.insert(favorite_identity(item)));
+    store.items.len() != before
 }
 
 pub fn list_favorites(store: &RecentLaunchStore, limit: usize) -> Vec<RecentLaunch> {
@@ -51,15 +63,18 @@ pub fn list_favorites(store: &RecentLaunchStore, limit: usize) -> Vec<RecentLaun
 
 pub fn toggle_favorite(store: &mut RecentLaunchStore, item: RecentLaunch) -> bool {
     let identity = favorite_identity(&item);
-    if let Some(idx) = store
+    let existed = store
         .items
         .iter()
-        .position(|existing| favorite_identity(existing) == identity)
-    {
-        store.items.remove(idx);
+        .any(|existing| favorite_identity(existing) == identity);
+    if existed {
+        store
+            .items
+            .retain(|existing| favorite_identity(existing) != identity);
         false
     } else {
         store.items.insert(0, item);
+        compact_favorites(store);
         limit_items(&mut store.items);
         true
     }
@@ -71,4 +86,54 @@ pub fn is_favorite(store: &RecentLaunchStore, item: &RecentLaunch) -> bool {
         .items
         .iter()
         .any(|existing| favorite_identity(existing) == identity)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::model::{ActionId, BindingType};
+
+    fn binding(key: &str, action: ActionId) -> RecentLaunch {
+        RecentLaunch {
+            kind: RecentLaunchKind::Binding,
+            title: "网络和 Internet".into(),
+            detail: "settings".into(),
+            key: Some(key.into()),
+            path: None,
+            binding_type: Some(BindingType::Action),
+            action: Some(action),
+            launched_at: 1,
+        }
+    }
+
+    #[test]
+    fn toggling_same_key_unfavorites_regardless_of_action() {
+        let mut store = RecentLaunchStore::default();
+        assert!(toggle_favorite(
+            &mut store,
+            binding("I", ActionId::SettingsAbout)
+        ));
+        assert_eq!(store.items.len(), 1);
+        let off = toggle_favorite(&mut store, binding("I", ActionId::SettingsNetwork));
+        assert!(!off);
+        assert!(store.items.is_empty());
+    }
+
+    #[test]
+    fn unfavorite_removes_every_copy_of_the_key() {
+        let mut store = RecentLaunchStore {
+            items: vec![
+                binding("I", ActionId::SettingsNetwork),
+                binding("I", ActionId::SettingsAbout),
+                binding("U", ActionId::SettingsWifi),
+            ],
+        };
+        compact_favorites(&mut store);
+        assert_eq!(store.items.len(), 2);
+
+        let off = toggle_favorite(&mut store, binding("I", ActionId::SettingsNetwork));
+        assert!(!off);
+        assert_eq!(store.items.len(), 1);
+        assert_eq!(store.items[0].key.as_deref(), Some("U"));
+    }
 }

@@ -83,11 +83,12 @@ pub fn unified_search(src: UnifiedSearchSource<'_>, query: &str, limit: usize) -
     for recent in src.recents {
         if let Some(mut hit) = hit_from_recent(recent, SearchKind::Recent) {
             if let Some(score) = score_recent(recent, q) {
-                hit.score = score + recency_boost_index(
-                    src.recents
-                        .iter()
-                        .position(|r| recent_identity(r) == recent_identity(recent)),
-                );
+                hit.score = score
+                    + recency_boost_index(
+                        src.recents
+                            .iter()
+                            .position(|r| recent_identity(r) == recent_identity(recent)),
+                    );
                 hits.push(hit);
             }
         }
@@ -97,11 +98,11 @@ pub fn unified_search(src: UnifiedSearchSource<'_>, query: &str, limit: usize) -
         if let Some(mut hit) = hit_from_binding(b, SearchKind::Binding) {
             if let Some(score) = score_binding(b, q) {
                 hit.score = score + 40 + recency_boost_for(b, src.recents);
-                if src
-                    .favorites
-                    .iter()
-                    .any(|f| f.key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case(&b.key)))
-                {
+                if src.favorites.iter().any(|f| {
+                    f.key
+                        .as_deref()
+                        .is_some_and(|k| k.eq_ignore_ascii_case(&b.key))
+                }) {
                     hit.score += 80;
                 }
                 hits.push(hit);
@@ -124,11 +125,7 @@ pub fn unified_search(src: UnifiedSearchSource<'_>, query: &str, limit: usize) -
     }
 
     for meta in actions::all() {
-        let keywords = format!(
-            "{} {}",
-            build_keywords(meta.label),
-            meta.aliases
-        );
+        let keywords = format!("{} {}", build_keywords(meta.label), meta.aliases);
         if let Some(score) = score_fields(meta.label, &keywords, "", q) {
             hits.push(SearchHit {
                 kind: SearchKind::Action,
@@ -261,7 +258,12 @@ fn recent_identity(item: &RecentLaunch) -> String {
             return format!("action:{action:?}");
         }
     }
-    if let Some(path) = item.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(path) = item
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         return format!("path:{}", path.to_lowercase());
     }
     format!("title:{}", item.title.to_lowercase())
@@ -381,11 +383,7 @@ fn score_binding(b: &Binding, query: &str) -> Option<i32> {
 }
 
 fn score_recent(item: &RecentLaunch, query: &str) -> Option<i32> {
-    let extra = format!(
-        "{} {}",
-        item.detail,
-        item.path.clone().unwrap_or_default()
-    );
+    let extra = format!("{} {}", item.detail, item.path.clone().unwrap_or_default());
     let keywords = format!(
         "{} {}",
         build_keywords(&item.title),
@@ -623,7 +621,9 @@ mod tests {
             "git",
             20,
         );
-        assert!(hits.iter().any(|h| h.kind == SearchKind::Binding && h.title == "GitHub"));
+        assert!(hits
+            .iter()
+            .any(|h| h.kind == SearchKind::Binding && h.title == "GitHub"));
 
         let clip_hits = unified_search(
             UnifiedSearchSource {

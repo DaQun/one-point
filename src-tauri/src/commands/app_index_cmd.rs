@@ -8,6 +8,7 @@ use crate::commands::favorite_cmd;
 use crate::core::model::{BindingType, RecentLaunch, RecentLaunchKind};
 use crate::core::recent_io;
 use crate::shell::hotkeys;
+use crate::shell::open_detached;
 use crate::AppState;
 use tauri::{AppHandle, Emitter, State};
 
@@ -118,12 +119,7 @@ pub fn execute_search_hit(
         return Err("剪贴项请使用贴回".into());
     }
 
-    if let Some(key) = hit
-        .key
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(key) = hit.key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         return crate::commands::launch_cmd::execute_binding(app, state, key.to_string());
     }
 
@@ -160,7 +156,7 @@ pub fn execute_search_hit(
         })
     {
         let item = hit_to_recent(&hit);
-        open::that(url).map_err(|e| format!("无法打开: {e}"))?;
+        open_detached::open_detached(url)?;
         let _ = recent_io::record_recent_launch(&state, item);
         let _ = app.emit("recent_launches_changed", ());
         hotkeys::hide_panel(&app);
@@ -190,7 +186,12 @@ pub fn execute_search_hit(
 }
 
 fn hit_to_recent(hit: &SearchHit) -> RecentLaunch {
-    let kind = if hit.key.as_deref().map(str::trim).filter(|s| !s.is_empty()).is_some()
+    let kind = if hit
+        .key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some()
         || hit.action.is_some()
         || matches!(
             hit.binding_type,
@@ -226,6 +227,13 @@ pub fn refresh_app_index() -> Result<usize, String> {
 #[tauri::command]
 pub fn get_file_icon(path: String) -> Result<String, String> {
     let png = app_index::icon::icon_png_path(&path)?;
+    Ok(png.to_string_lossy().into_owned())
+}
+
+/// Fetch (and cache) a webpage favicon as PNG; returns absolute PNG path.
+#[tauri::command]
+pub fn get_url_icon(url: String) -> Result<String, String> {
+    let png = app_index::favicon::icon_png_path(&url)?;
     Ok(png.to_string_lossy().into_owned())
 }
 

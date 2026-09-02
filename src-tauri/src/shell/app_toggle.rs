@@ -6,10 +6,10 @@
 //! - Else → spawn / shell-open the path
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::app_index;
 use crate::shell::hotkeys;
+use crate::shell::open_detached;
 
 /// Launch or toggle an application at `path`.
 ///
@@ -49,6 +49,7 @@ pub fn launch_or_toggle(path: &str) -> Result<(), String> {
 
 fn spawn_or_open(original: &str, resolved: &str) -> Result<(), String> {
     // Prefer resolved exe when it exists; fall back to original (.lnk shell open).
+    // Always detach from the cargo/tauri job so the app survives `tauri dev` exit.
     let candidates = [resolved, original];
     for c in candidates {
         if c.is_empty() {
@@ -58,27 +59,12 @@ fn spawn_or_open(original: &str, resolved: &str) -> Result<(), String> {
         if !p.exists() && c.contains(['\\', '/']) {
             continue;
         }
-        // Bare names (notepad) or existing files.
-        if !c.contains(['\\', '/']) {
-            let status = Command::new("cmd")
-                .args(["/C", "start", "", c])
-                .spawn()
-                .map_err(|e| format!("无法打开: {e}"))?;
-            let _ = status;
-            return Ok(());
-        }
-        if p.exists() {
-            match Command::new(c).spawn() {
-                Ok(_) => return Ok(()),
-                Err(_) => {
-                    return open::that(c).map_err(|e| format!("无法打开: {e}"));
-                }
-            }
+        if !c.contains(['\\', '/']) || p.exists() {
+            return open_detached::open_detached(c);
         }
     }
-    // Last resort: shell-open original path.
     if Path::new(original).exists() || !original.contains(['\\', '/']) {
-        return open::that(original).map_err(|e| format!("无法打开: {e}"));
+        return open_detached::open_detached(original);
     }
     Err(format!("路径不存在: {original}"))
 }
@@ -226,7 +212,7 @@ unsafe extern "system" fn enum_windows_proc(
     use windows_sys::Win32::Foundation::TRUE;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible, GW_OWNER, GWL_EXSTYLE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
 
     let ctx = &mut *(lparam as *mut EnumCtx);
@@ -419,8 +405,8 @@ fn minimize_window(hwnd: windows_sys::Win32::Foundation::HWND) {
 #[cfg(windows)]
 fn activate_window(hwnd: windows_sys::Win32::Foundation::HWND) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        IsIconic, IsWindow, PostMessageW, SetForegroundWindow, ShowWindowAsync,
-        SC_RESTORE, SW_RESTORE, WM_SYSCOMMAND,
+        IsIconic, IsWindow, PostMessageW, SetForegroundWindow, ShowWindowAsync, SC_RESTORE,
+        SW_RESTORE, WM_SYSCOMMAND,
     };
 
     unsafe {
@@ -449,7 +435,10 @@ fn normalize_path_key(path: &str) -> String {
     let p = path.trim().trim_matches('"');
     // Canonicalize when possible for stable compare.
     if let Ok(canon) = PathBuf::from(p).canonicalize() {
-        return canon.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        return canon
+            .to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .to_string();
     }
     p.replace('/', "\\")
 }

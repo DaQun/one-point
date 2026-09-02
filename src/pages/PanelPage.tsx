@@ -5,7 +5,7 @@ import { BindWizard } from "../components/BindWizard";
 import { HomeDock } from "../components/HomeDock";
 import { KeyGrid } from "../components/KeyGrid";
 import { eventToKeyId, isBindableKey } from "../lib/keys";
-import type { AppConfig, Binding } from "../lib/types";
+import type { AppConfig, Binding, BindingType } from "../lib/types";
 import { defaultAppConfigV1 } from "../lib/types";
 
 export type PanelMode = "grid" | "search";
@@ -13,7 +13,6 @@ export type PanelMode = "grid" | "search";
 export interface PanelPageProps {
   active?: boolean;
   onSuppressBlurHideChange?: (suppress: boolean) => void;
-  onOpenSettings?: () => void;
   onOpenClipboard?: () => void;
   onOpenScreenshot?: () => void;
   /** External request to open search (top bar). */
@@ -31,7 +30,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
 export function PanelPage({
   active = true,
   onSuppressBlurHideChange,
-  onOpenSettings,
   onOpenClipboard,
   onOpenScreenshot,
   openSearchToken = 0,
@@ -40,6 +38,7 @@ export function PanelPage({
   const [mode, setMode] = useState<PanelMode>("grid");
   const [wizardKey, setWizardKey] = useState<string | null>(null);
   const [wizardInitial, setWizardInitial] = useState<Binding | undefined>();
+  const [wizardTypeHint, setWizardTypeHint] = useState<BindingType | undefined>();
   const [ctxMenuOpen, setCtxMenuOpen] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -72,14 +71,19 @@ export function PanelPage({
     };
   }, [wizardKey, onSuppressBlurHideChange]);
 
-  const openWizard = useCallback((keyId: string, existing?: Binding) => {
-    setWizardKey(keyId);
-    setWizardInitial(existing);
-  }, []);
+  const openWizard = useCallback(
+    (keyId: string, existing?: Binding, preferredType?: BindingType) => {
+      setWizardKey(keyId);
+      setWizardInitial(existing);
+      setWizardTypeHint(preferredType);
+    },
+    [],
+  );
 
   const closeWizard = useCallback(() => {
     setWizardKey(null);
     setWizardInitial(undefined);
+    setWizardTypeHint(undefined);
   }, []);
 
   const onKeyActivate = useCallback(
@@ -197,8 +201,6 @@ export function PanelPage({
           />
 
           <HomeDock
-            onOpenSearch={() => setMode("search")}
-            onOpenSettings={onOpenSettings}
             onOpenClipboard={onOpenClipboard}
             onOpenScreenshot={onOpenScreenshot}
             onPlaceholder={(name) => setStatus(`${name} · 即将推出`)}
@@ -211,8 +213,13 @@ export function PanelPage({
         <BindWizard
           keyId={wizardKey}
           initial={wizardInitial}
+          preferredType={wizardTypeHint}
+          directModifier={config.hotkeys.direct_modifier}
           onClose={closeWizard}
-          onSaved={refresh}
+          onSaved={async (note) => {
+            await refresh();
+            if (note) setStatus(note);
+          }}
         />
       ) : null}
     </section>

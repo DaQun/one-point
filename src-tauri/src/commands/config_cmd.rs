@@ -2,7 +2,7 @@ use tauri::{AppHandle, State};
 
 use crate::core::config_io;
 use crate::core::model::AppConfig;
-use crate::shell::hotkeys::HotkeyManager;
+use crate::shell::hotkeys::{self, HotkeyManager};
 use crate::shell::startup;
 use crate::AppState;
 
@@ -40,8 +40,8 @@ pub fn save_config(
         let mut guard = state.config.lock().map_err(lock_err)?;
         *guard = config.clone();
     }
-    // Config already saved; on register fail restore previous OS shortcuts.
     HotkeyManager::register_all_or_restore(&app, &config, &old_config)
+        .map(|attempts| hotkeys::log_unregistered(&attempts))
 }
 
 #[tauri::command]
@@ -63,8 +63,8 @@ pub fn import_config(
         let mut guard = state.config.lock().map_err(lock_err)?;
         *guard = cfg.clone();
     }
-    // Config already saved; on register fail restore previous OS shortcuts.
-    HotkeyManager::register_all_or_restore(&app, &cfg, &old_config)?;
+    HotkeyManager::register_all_or_restore(&app, &cfg, &old_config)
+        .map(|attempts| hotkeys::log_unregistered(&attempts))?;
     // Keep OS Run key in sync with imported preference (best-effort).
     if let Err(e) = startup::set_launch_on_startup(cfg.settings.launch_on_startup) {
         eprintln!("[OnePoint/一点] 导入配置后同步开机启动失败: {e}");

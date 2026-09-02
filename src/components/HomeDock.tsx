@@ -2,12 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ACTION_GROUPS, ACTION_OPTIONS, actionGlyph } from "../lib/actions";
-import { loadAppIconSrc } from "../lib/appIcons";
+import { iconRefForRecent, iconRefKey, loadIconSrc } from "../lib/appIcons";
 import type { ActionId, RecentLaunch } from "../lib/types";
 
 export interface HomeDockProps {
-  onOpenSearch?: () => void;
-  onOpenSettings?: () => void;
   onOpenClipboard?: () => void;
   onOpenScreenshot?: () => void;
   onPlaceholder?: (name: string) => void;
@@ -35,6 +33,8 @@ const QUICK_SUBTITLE: Partial<Record<ActionId, string>> = {
   notepad: "文本记录",
 };
 
+const FAVORITE_PREVIEW = 8;
+
 function formatRecentTime(ms: number): string {
   const diff = Math.max(0, Date.now() - ms);
   const minute = 60 * 1000;
@@ -47,14 +47,35 @@ function formatRecentTime(ms: number): string {
   return `${Math.floor(diff / day)} 天前`;
 }
 
-function iconPathForItem(item: RecentLaunch): string | null {
-  const path = item.path?.trim();
-  if (!path) return null;
-  if (item.kind === "app") return path;
-  if (item.kind === "binding" && (item.binding_type === "app" || item.binding_type === "folder")) {
-    return path;
+function hostFromUrl(value: string): string | null {
+  try {
+    const url = new URL(value.trim());
+    return url.hostname.replace(/^www\./i, "") || null;
+  } catch {
+    return null;
   }
-  return null;
+}
+
+function favoriteCaption(item: RecentLaunch): string {
+  if (item.kind === "binding" && item.key) return `键位 ${item.key}`;
+  if (item.binding_type === "url") {
+    return hostFromUrl(item.detail) ?? hostFromUrl(item.path ?? "") ?? "网页";
+  }
+  if (item.binding_type === "folder") return "文件夹";
+  if (item.binding_type === "action") {
+    const opt = ACTION_OPTIONS.find((action) => action.id === item.action);
+    if (opt?.group === "settings") return "系统设置";
+    if (opt?.group === "app") return "一点";
+    return "系统工具";
+  }
+  return "应用";
+}
+
+function favoriteTooltip(item: RecentLaunch): string {
+  const caption = favoriteCaption(item);
+  const extra = (item.detail || item.path || "").trim();
+  if (!extra || extra === item.title) return `${item.title} · ${caption}`;
+  return `${item.title} · ${caption}\n${extra}`;
 }
 
 function fallbackGlyph(item: RecentLaunch): string {
@@ -75,13 +96,10 @@ function fallbackGlyph(item: RecentLaunch): string {
 }
 
 function launchKey(item: RecentLaunch): string {
-  return [
-    item.kind,
-    item.key ?? "",
-    item.path ?? "",
-    item.binding_type ?? "",
-    item.action ?? "",
-  ].join("|");
+  if (item.kind === "binding" && item.key) {
+    return `binding|${item.key.trim().toUpperCase()}`;
+  }
+  return ["app", item.path ?? "", item.title].join("|");
 }
 
 function iconMarkup(iconSrc: string | null, glyph: string) {
@@ -89,8 +107,6 @@ function iconMarkup(iconSrc: string | null, glyph: string) {
 }
 
 export function HomeDock({
-  onOpenSearch,
-  onOpenSettings,
   onOpenClipboard,
   onOpenScreenshot,
   onError,
@@ -170,11 +186,13 @@ export function HomeDock({
   useEffect(() => {
     let cancelled = false;
     for (const item of [...recent, ...favorites]) {
-      const path = iconPathForItem(item);
-      if (!path || iconSrcByPath[path]) continue;
-      void loadAppIconSrc(path).then((src) => {
+      const ref = iconRefForRecent(item);
+      if (!ref) continue;
+      const key = iconRefKey(ref);
+      if (iconSrcByPath[key]) continue;
+      void loadIconSrc(ref).then((src) => {
         if (cancelled || !src) return;
-        setIconSrcByPath((prev) => (prev[path] ? prev : { ...prev, [path]: src }));
+        setIconSrcByPath((prev) => (prev[key] ? prev : { ...prev, [key]: src }));
       });
     }
     return () => {
@@ -195,7 +213,7 @@ export function HomeDock({
   }, [favoritesOpen, quickOpen]);
 
   const favoriteKeys = useMemo(() => new Set(favorites.map(launchKey)), [favorites]);
-  const favoritePreview = favorites.slice(0, 4);
+  const favoritePreview = favorites.slice(0, FAVORITE_PREVIEW);
 
   const runAction = (action: ActionId) => {
     setQuickOpen(false);
@@ -245,16 +263,19 @@ export function HomeDock({
     }
   };
 
-  const renderFavorite = (item: RecentLaunch, extraClass = "") => {
-    const path = iconPathForItem(item);
-    const iconSrc = path ? iconSrcByPath[path] : null;
+  const renderFavorite = (item: RecentLaunch, extraClass = "", showCaption = false) => {
+    const ref = iconRefForRecent(item);
+    const iconSrc = ref ? iconSrcByPath[iconRefKey(ref)] : null;
     const key = launchKey(item);
+    const caption = favoriteCaption(item);
     return (
       <div
         key={key}
         className={`kf-tile kf-tile--favorite${extraClass ? ` ${extraClass}` : ""}`}
         role="button"
         tabIndex={0}
+        title={favoriteTooltip(item)}
+        aria-label={`打开 ${item.title}`}
         onClick={() => launchFavorite(item)}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -267,7 +288,11 @@ export function HomeDock({
           type="button"
           className="kf-tile__fav"
           title="取消收藏"
-          aria-label="取消收藏"
+          aria-label={`取消收藏 ${item.title}`}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -279,7 +304,7 @@ export function HomeDock({
         <span className="kf-tile__icon">{iconMarkup(iconSrc, fallbackGlyph(item))}</span>
         <span className="kf-tile__body">
           <span className="kf-tile__title">{item.title}</span>
-          <span className="kf-tile__sub">{item.detail || item.key || item.path}</span>
+          {showCaption ? <span className="kf-tile__sub kf-tile__sub--caption">{caption}</span> : null}
         </span>
       </div>
     );
@@ -316,8 +341,8 @@ export function HomeDock({
             <li className="kf-dock__empty">启动应用或按键后会显示在这里</li>
           ) : (
             recent.map((item) => {
-              const path = iconPathForItem(item);
-              const iconSrc = path ? iconSrcByPath[path] : null;
+              const ref = iconRefForRecent(item);
+              const iconSrc = ref ? iconSrcByPath[iconRefKey(ref)] : null;
               const key = launchKey(item);
               const isFavorite = favoriteKeys.has(key);
               return (
@@ -368,16 +393,23 @@ export function HomeDock({
 
       <section className="kf-dock__col">
         <header className="kf-dock__head">
-          <h3>收藏夹</h3>
-          <button type="button" className="kf-link" onClick={() => setFavoritesOpen(true)}>
-            更多 ›
-          </button>
+          <h3>
+            收藏夹
+            {favorites.length > 0 ? <span className="kf-dock__count">{favorites.length}</span> : null}
+          </h3>
+          {favorites.length > 0 ? (
+            <button type="button" className="kf-link" onClick={() => setFavoritesOpen(true)}>
+              {favorites.length > FAVORITE_PREVIEW ? "更多 ›" : "管理"}
+            </button>
+          ) : null}
         </header>
         <div className="kf-dock__tiles kf-dock__tiles--favorites">
           {favoritesLoading ? (
             <div className="kf-dock__empty kf-dock__empty--tiles">正在加载...</div>
           ) : favorites.length === 0 ? (
-            <div className="kf-dock__empty kf-dock__empty--tiles">从最近使用或键位中点星标收藏</div>
+            <div className="kf-dock__empty kf-dock__empty--tiles">
+              在「最近使用」点 ★，就会出现在这里
+            </div>
           ) : (
             favoritePreview.map((item) => renderFavorite(item))
           )}
@@ -400,14 +432,6 @@ export function HomeDock({
         <span className="kf-dock__hint">
           按 <kbd>Space</kbd> 搜索应用、键位、剪贴
         </span>
-        <div className="kf-dock__footer-actions">
-          <button type="button" className="kf-icon-btn" title="搜索" onClick={() => onOpenSearch?.()}>
-            ⌕
-          </button>
-          <button type="button" className="kf-icon-btn" title="设置" onClick={() => onOpenSettings?.()}>
-            ⚙
-          </button>
-        </div>
       </footer>
 
       {favoritesOpen ? (
@@ -420,7 +444,10 @@ export function HomeDock({
             onMouseDown={(e) => e.stopPropagation()}
           >
             <header className="kf-favorites-modal__head">
-              <h3 id="favorites-modal-title">收藏夹</h3>
+              <div>
+                <h3 id="favorites-modal-title">收藏夹</h3>
+                <p className="kf-favorites-modal__hint">点右上角星标取消收藏</p>
+              </div>
               <button
                 type="button"
                 className="kf-favorites-modal__close"
@@ -432,9 +459,9 @@ export function HomeDock({
             </header>
             <div className="kf-favorites-modal__grid">
               {favorites.length === 0 ? (
-                <p className="kf-dock__empty">从最近使用或键位中点星标收藏</p>
+                <p className="kf-dock__empty kf-dock__empty--tiles">在「最近使用」点 ★，就会出现在这里</p>
               ) : (
-                favorites.map((item) => renderFavorite(item, "kf-favorites-modal__item"))
+                favorites.map((item) => renderFavorite(item, "kf-favorites-modal__item", true))
               )}
             </div>
           </section>

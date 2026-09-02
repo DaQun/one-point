@@ -8,17 +8,117 @@ use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
 use crate::commands::launch_cmd;
 use crate::core::config_io;
-use crate::core::hotkey_parse::{combo_string, parse_hotkey};
+use crate::core::hotkey_parse::{
+    combo_string, is_reserved_direct_combo, is_reserved_summon_combo, parse_hotkey,
+};
 use crate::core::model::{ActionId, AppConfig, BindingType};
 use crate::AppState;
 
-fn register_error(combo: &str) -> String {
+pub fn register_error(combo: &str) -> String {
     format!("热键注册失败：{combo}。可能与输入法或其他软件冲突，请在设置中修改。")
+}
+
+/// One combo the registration pass tried, and whether the OS accepted it.
+#[derive(Debug, Clone, Serialize)]
+pub struct HotkeyAttempt {
+    pub combo: String,
+    /// "summon" | "direct"
+    pub kind: String,
+    pub ok: bool,
+    /// Why the combo did not take effect; `None` when it is live.
+    pub note: Option<String>,
+    /// "ok" | "occupied" | "reserved" | "invalid"
+    #[serde(default)]
+    pub reason: String,
+}
+
+impl HotkeyAttempt {
+    fn accepted(combo: String, kind: &str) -> Self {
+        Self {
+            combo,
+            kind: kind.into(),
+            ok: true,
+            note: None,
+            reason: "ok".into(),
+        }
+    }
+
+    fn occupied(combo: String, kind: &str) -> Self {
+        Self {
+            combo,
+            kind: kind.into(),
+            ok: false,
+            note: Some("被其他程序占用".into()),
+            reason: "occupied".into(),
+        }
+    }
+
+    fn invalid(combo: String, kind: &str, err: String) -> Self {
+        Self {
+            combo,
+            kind: kind.into(),
+            ok: false,
+            note: Some(format!("组合无效：{err}")),
+            reason: "invalid".into(),
+        }
+    }
+
+    fn reserved(combo: String, kind: &str) -> Self {
+        Self {
+            combo,
+            kind: kind.into(),
+            ok: false,
+            note: Some("系统保留，未注册以免占用复制/粘贴等快捷键".into()),
+            reason: "reserved".into(),
+        }
+    }
+
+    pub fn is_reserved(&self) -> bool {
+        self.reason == "reserved"
+    }
+
+    /// Occupied or invalid — unlike reserved skips, these are unexpected failures.
+    pub fn is_blocking(&self) -> bool {
+        !self.ok && self.reason != "reserved"
+    }
+}
+
+/// Combos that did not take effect, phrased for a user-facing dialog.
+/// Reserved system shortcuts are skipped on purpose and do not prompt.
+pub fn unregistered_summary(attempts: &[HotkeyAttempt]) -> Option<String> {
+    let lost: Vec<&HotkeyAttempt> = attempts.iter().filter(|a| a.is_blocking()).collect();
+    if lost.is_empty() {
+        return None;
+    }
+    let combos = lost
+        .iter()
+        .map(|a| a.combo.as_str())
+        .collect::<Vec<_>>()
+        .join("、");
+    let mut msg = format!(
+        "{combos} 未能注册（可能被其他程序占用），其余热键已生效。可在 设置 → 热键 中改键。"
+    );
+    if lost.iter().any(|a| a.kind == "summon") {
+        msg.push_str("唤起键也未能注册：可先用托盘图标打开面板。");
+    }
+    Some(msg)
+}
+
+/// Record the combos that did not take effect for callers with no UI to report to.
+pub fn log_unregistered(attempts: &[HotkeyAttempt]) {
+    for a in attempts.iter().filter(|a| !a.ok) {
+        debug_log(&format!(
+            "热键未生效（{}）: {}",
+            a.combo,
+            a.note.as_deref().unwrap_or("未知原因")
+        ));
+    }
 }
 
 pub(crate) fn to_shortcut(mods: Modifiers, code: Code) -> Shortcut {
@@ -26,10 +126,6 @@ pub(crate) fn to_shortcut(mods: Modifiers, code: Code) -> Shortcut {
     Shortcut::new(mods_opt, code)
 }
 
-/// Whether two parsed hotkeys refer to the same OS combo.
-pub fn same_combo(a: (Modifiers, Code), b: (Modifiers, Code)) -> bool {
-    a.0 == b.0 && a.1 == b.1
-}
 /// Append a line to the OnePoint app data debug log (best-effort).
 pub fn debug_log(msg: &str) {
     let line = format!("{:?} {}\n", std::time::SystemTime::now(), msg);
@@ -53,13 +149,35 @@ fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
         .map(|(_, w)| w)
 }
 
+/// Hide a webview on Windows. Tauri `hide()` alone often leaves the HWND mapped.
+fn hide_webview_window(w: &WebviewWindow) {
+    let _ = w.set_always_on_top(false);
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+        if let Ok(hwnd_raw) = w.hwnd() {
+            let hwnd = hwnd_raw.0 as HWND;
+            if !hwnd.is_null() {
+                unsafe {
+                    ShowWindow(hwnd, SW_HIDE);
+                }
+            }
+        }
+    }
+    if let Err(e) = w.hide() {
+        debug_log(&format!("hide_webview_window hide() error: {e}"));
+    }
+    let vis = w.is_visible().ok();
+    debug_log(&format!("hide_webview_window visible_after={vis:?}"));
+}
+
 fn attach_main_window_events(_app: &AppHandle, main: &WebviewWindow) {
     let window = main.clone();
     main.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
-            let _ = window.set_always_on_top(false);
-            let _ = window.hide();
+            hide_webview_window(&window);
             PANEL_OPEN.store(false, Ordering::SeqCst);
             debug_log("main CloseRequested → hide (not destroy)");
         }
@@ -477,8 +595,7 @@ fn hide_panel_impl(app: &AppHandle) {
     let _guard = PanelBusyGuard;
 
     if let Some(w) = main_window(app) {
-        let _ = w.set_always_on_top(false);
-        let _ = w.hide();
+        hide_webview_window(&w);
     }
     mark_panel_closed();
     debug_log("hide_panel_impl done");
@@ -543,25 +660,34 @@ impl HotkeyManager {
         }
     }
 
-    /// Register summon + direct binding shortcuts from config.
-    pub fn register_all(app: &AppHandle, config: &AppConfig) -> Result<(), String> {
+    /// Register summon + direct binding shortcuts, one combo at a time.
+    ///
+    /// Best-effort by design: a combo held by another program is reported in the
+    /// returned attempts instead of aborting the pass — aborting would let one
+    /// occupied key leave the user with no working hotkey at all. `Err` is reserved
+    /// for a summon combo that cannot even be parsed, where nothing is usable.
+    pub fn register_all(app: &AppHandle, config: &AppConfig) -> Result<Vec<HotkeyAttempt>, String> {
         Self::unregister_all(app);
 
         let (summon_mods, summon_code) = parse_hotkey(&config.hotkeys.summon)
             .map_err(|e| format!("唤起热键无效（{}）: {e}", config.hotkeys.summon))?;
         let summon_sc = to_shortcut(summon_mods, summon_code);
-
-        app.global_shortcut()
-            .register(summon_sc)
-            .map_err(|_| register_error(&config.hotkeys.summon))?;
+        let mut attempts = Vec::with_capacity(config.bindings.len() + 1);
+        attempts.push(if is_reserved_summon_combo(summon_mods, summon_code) {
+            HotkeyAttempt::reserved(config.hotkeys.summon.clone(), "summon")
+        } else if app.global_shortcut().register(summon_sc).is_ok() {
+            HotkeyAttempt::accepted(config.hotkeys.summon.clone(), "summon")
+        } else {
+            HotkeyAttempt::occupied(config.hotkeys.summon.clone(), "summon")
+        });
 
         for binding in &config.bindings {
             let combo = combo_string(&config.hotkeys.direct_modifier, &binding.key);
             let (mods, code) = match parse_hotkey(&combo) {
                 Ok(v) => v,
                 Err(e) => {
-                    Self::unregister_all(app);
-                    return Err(format!("直达热键无效（{combo}）: {e}"));
+                    attempts.push(HotkeyAttempt::invalid(combo, "direct", e));
+                    continue;
                 }
             };
 
@@ -569,33 +695,38 @@ impl HotkeyManager {
                 continue;
             }
 
-            let sc = to_shortcut(mods, code);
-            if app.global_shortcut().register(sc).is_err() {
-                Self::unregister_all(app);
-                return Err(register_error(&combo));
+            if is_reserved_direct_combo(mods, code) {
+                attempts.push(HotkeyAttempt::reserved(combo, "direct"));
+                continue;
             }
+
+            let sc = to_shortcut(mods, code);
+            attempts.push(if app.global_shortcut().register(sc).is_ok() {
+                HotkeyAttempt::accepted(combo, "direct")
+            } else {
+                HotkeyAttempt::occupied(combo, "direct")
+            });
         }
 
-        Ok(())
+        Ok(attempts)
     }
 
-    /// Register hotkeys for `new_config`. On failure, attempt to re-register `old_config`.
+    /// Register hotkeys for `new_config`. Only an unparsable summon combo is fatal;
+    /// in that case `old_config`'s registrations are put back.
     pub fn register_all_or_restore(
         app: &AppHandle,
         new_config: &AppConfig,
         old_config: &AppConfig,
-    ) -> Result<(), String> {
-        if let Err(e) = Self::register_all(app, new_config) {
-            return match Self::register_all(app, old_config) {
-                Ok(()) => Err(format!(
-                    "{e}；已临时恢复原热键注册（配置已保存）。请解决冲突后重新注册热键。"
-                )),
+    ) -> Result<Vec<HotkeyAttempt>, String> {
+        match Self::register_all(app, new_config) {
+            Ok(attempts) => Ok(attempts),
+            Err(e) => match Self::register_all(app, old_config) {
+                Ok(_) => Err(format!("{e}；已恢复原热键注册（配置已保存）。")),
                 Err(restore_err) => Err(format!(
                     "{e}；且恢复原热键注册失败：{restore_err}。配置已保存，请解决冲突后重新注册热键。"
                 )),
-            };
+            },
         }
-        Ok(())
     }
 }
 

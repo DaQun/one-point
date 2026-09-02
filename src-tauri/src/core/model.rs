@@ -158,9 +158,6 @@ pub struct GeneralSettings {
     /// "auto" = write clipboard then paste into previous app; "copy_only" = write clipboard only.
     #[serde(default = "default_clipboard_paste_mode")]
     pub clipboard_paste_mode: String,
-    /// Check the update feed for a newer version at startup.
-    #[serde(default = "default_true")]
-    pub auto_check_updates: bool,
     /// Confirm action after a selection: "copy" = copy only, "copy_save" = also save.
     #[serde(default = "default_screenshot_confirm_action")]
     pub screenshot_confirm_action: String,
@@ -198,7 +195,6 @@ impl AppConfig {
                 hide_on_blur: true,
                 clipboard_ignore_apps: default_clipboard_ignore_apps(),
                 clipboard_paste_mode: default_clipboard_paste_mode(),
-                auto_check_updates: true,
                 screenshot_confirm_action: default_screenshot_confirm_action(),
             },
         }

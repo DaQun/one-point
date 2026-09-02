@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { actionGlyph } from "../lib/actions";
-import { loadAppIconSrc } from "../lib/appIcons";
+import { iconRefForBinding, loadIconSrc } from "../lib/appIcons";
 import { KEYBOARD_ROWS, isBindableKey } from "../lib/keys";
-import type { Binding } from "../lib/types";
+import type { Binding, BindingType } from "../lib/types";
 import { KeyCell } from "./KeyCell";
 
 export interface KeyGridProps {
   bindings: Binding[];
   onRefresh: () => void | Promise<void>;
-  onOpenWizard: (keyId: string, existing?: Binding) => void;
+  onOpenWizard: (keyId: string, existing?: Binding, preferredType?: BindingType) => void;
   onError?: (message: string) => void;
   onMenuOpenChange?: (open: boolean) => void;
 }
@@ -155,9 +155,15 @@ export function KeyGrid({
     setSwapping(true);
     setSwapError(null);
     try {
-      await invoke("swap_bindings", { keyA: pendingSwap.from, keyB: pendingSwap.to });
+      const note = await invoke<string | null>("swap_bindings", {
+        keyA: pendingSwap.from,
+        keyB: pendingSwap.to,
+      });
       await onRefresh();
       setPendingSwap(null);
+      // Swapped and saved; the key simply has no shortcut yet. The dialog that
+      // hosts swapError is closed by now, so report through the page instead.
+      if (note) onError?.(note);
     } catch (e) {
       const message = e instanceof Error ? e.message : typeof e === "string" ? e : "交换绑定失败";
       setSwapError(message);
@@ -165,7 +171,7 @@ export function KeyGrid({
     } finally {
       setSwapping(false);
     }
-  }, [onRefresh, pendingSwap, report, swapping]);
+  }, [onError, onRefresh, pendingSwap, report, swapping]);
 
   const cancelSwap = useCallback(() => {
     if (swapping) return;
@@ -188,12 +194,9 @@ export function KeyGrid({
       const glyph = bindingDragGlyph(source);
       let iconSrc: string | null = null;
 
-      const iconPath =
-        (source.type === "app" || source.type === "folder") && source.path?.trim()
-          ? source.path.trim()
-          : null;
-      if (iconPath) {
-        void loadAppIconSrc(iconPath).then((src) => {
+      const iconRef = iconRefForBinding(source);
+      if (iconRef) {
+        void loadIconSrc(iconRef).then((src) => {
           iconSrc = src;
           setDragPreview((prev) => (prev && prev.keyId === keyId ? { ...prev, iconSrc: src } : prev));
         });
@@ -420,42 +423,22 @@ export function KeyGrid({
                   role="menuitem"
                   onClick={() => {
                     closeMenu();
+                    onOpenWizard(menu.keyId, menuBinding);
+                  }}
+                >
+                  编辑
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu();
                     void invoke("toggle_home_favorite_binding", { key: menu.keyId }).catch((e) =>
                       report(e, "收藏到首页失败"),
                     );
                   }}
                 >
                   收藏到首页
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    closeMenu();
-                    onOpenWizard(menu.keyId, menuBinding);
-                  }}
-                >
-                  应用
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    closeMenu();
-                    onOpenWizard(menu.keyId, menuBinding);
-                  }}
-                >
-                  文件 / 文件夹 / 网页
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    closeMenu();
-                    onOpenWizard(menu.keyId, menuBinding);
-                  }}
-                >
-                  一点操作
                 </button>
                 <div className="kf-ctx__sep" />
                 <button
@@ -474,7 +457,7 @@ export function KeyGrid({
                   role="menuitem"
                   onClick={() => {
                     closeMenu();
-                    onOpenWizard(menu.keyId);
+                    onOpenWizard(menu.keyId, undefined, "app");
                   }}
                 >
                   应用
@@ -484,17 +467,7 @@ export function KeyGrid({
                   role="menuitem"
                   onClick={() => {
                     closeMenu();
-                    onOpenWizard(menu.keyId);
-                  }}
-                >
-                  文件
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    closeMenu();
-                    onOpenWizard(menu.keyId);
+                    onOpenWizard(menu.keyId, undefined, "folder");
                   }}
                 >
                   文件夹
@@ -504,7 +477,7 @@ export function KeyGrid({
                   role="menuitem"
                   onClick={() => {
                     closeMenu();
-                    onOpenWizard(menu.keyId);
+                    onOpenWizard(menu.keyId, undefined, "url");
                   }}
                 >
                   网页
@@ -514,7 +487,7 @@ export function KeyGrid({
                   role="menuitem"
                   onClick={() => {
                     closeMenu();
-                    onOpenWizard(menu.keyId);
+                    onOpenWizard(menu.keyId, undefined, "action");
                   }}
                 >
                   一点操作

@@ -150,59 +150,38 @@ fn find_previous_top_level(our_hwnd: Option<isize>) -> isize {
     }
 }
 
-/// Attach thread input so SetForegroundWindow is more reliable on modern Windows.
+/// Raise `hwnd` without coupling input queues.
+///
+/// `AttachThreadInput` against Weixin / Electron can hang either side and leave
+/// the keyboard dead until reboot. Hotkey delivery already grants a brief
+/// foreground-lock; if SetForegroundWindow still fails, the caller falls back
+/// to copy-only instead of forcing the attach.
 #[cfg(windows)]
 fn force_foreground(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
-    use windows_sys::Win32::Foundation::{FALSE, TRUE};
-    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
-    };
-
-    unsafe {
-        let fg = GetForegroundWindow();
-        let mut fg_pid = 0u32;
-        let mut target_pid = 0u32;
-        let fg_tid = GetWindowThreadProcessId(fg, &mut fg_pid);
-        let target_tid = GetWindowThreadProcessId(hwnd, &mut target_pid);
-        let cur_tid = GetCurrentThreadId();
-
-        if fg_tid != 0 && fg_tid != cur_tid {
-            let _ = AttachThreadInput(cur_tid, fg_tid, TRUE);
-        }
-        if target_tid != 0 && target_tid != cur_tid {
-            let _ = AttachThreadInput(cur_tid, target_tid, TRUE);
-        }
-
-        let ok = SetForegroundWindow(hwnd) != 0;
-
-        if target_tid != 0 && target_tid != cur_tid {
-            let _ = AttachThreadInput(cur_tid, target_tid, FALSE);
-        }
-        if fg_tid != 0 && fg_tid != cur_tid {
-            let _ = AttachThreadInput(cur_tid, fg_tid, FALSE);
-        }
-
-        ok
-    }
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    unsafe { SetForegroundWindow(hwnd) != 0 }
 }
 
 /// Synthesize Ctrl+V via SendInput.
+///
+/// A partial `SendInput` (Ctrl down succeeded, later events failed) leaves Ctrl
+/// stuck: every subsequent key is treated as a shortcut. Always pair downs with
+/// ups, and on failure emit a best-effort KEYUP sweep.
 #[cfg(windows)]
 fn send_ctrl_v() -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
-        VK_CONTROL, VK_V,
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+        VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
     };
 
-    fn key_down(vk: VIRTUAL_KEY) -> INPUT {
+    fn key_event(vk: VIRTUAL_KEY, up: bool) -> INPUT {
         INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
                     wVk: vk,
                     wScan: 0,
-                    dwFlags: 0,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { 0 },
                     time: 0,
                     dwExtraInfo: 0,
                 },
@@ -210,36 +189,51 @@ fn send_ctrl_v() -> bool {
         }
     }
 
-    fn key_up(vk: VIRTUAL_KEY) -> INPUT {
-        INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: vk,
-                    wScan: 0,
-                    dwFlags: KEYEVENTF_KEYUP,
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
+    fn send_events(inputs: &mut [INPUT]) -> bool {
+        if inputs.is_empty() {
+            return true;
+        }
+        unsafe {
+            SendInput(
+                inputs.len() as u32,
+                inputs.as_mut_ptr(),
+                std::mem::size_of::<INPUT>() as i32,
+            ) == inputs.len() as u32
         }
     }
 
-    let mut inputs = [
-        key_down(VK_CONTROL),
-        key_down(VK_V),
-        key_up(VK_V),
-        key_up(VK_CONTROL),
-    ];
-
-    unsafe {
-        let sent = SendInput(
-            inputs.len() as u32,
-            inputs.as_mut_ptr(),
-            std::mem::size_of::<INPUT>() as i32,
-        );
-        sent == inputs.len() as u32
+    fn key_is_down(vk: VIRTUAL_KEY) -> bool {
+        unsafe { GetAsyncKeyState(vk as i32) < 0 }
     }
+
+    fn release_paste_keys() {
+        let mut release = [
+            key_event(VK_V, true),
+            key_event(VK_CONTROL, true),
+            key_event(VK_MENU, true),
+            key_event(VK_SHIFT, true),
+            key_event(VK_LWIN, true),
+            key_event(VK_RWIN, true),
+        ];
+        let _ = send_events(&mut release);
+    }
+
+    let ctrl_already_down = key_is_down(VK_CONTROL);
+    let mut inputs: Vec<INPUT> = Vec::with_capacity(4);
+    if !ctrl_already_down {
+        inputs.push(key_event(VK_CONTROL, false));
+    }
+    inputs.push(key_event(VK_V, false));
+    inputs.push(key_event(VK_V, true));
+    if !ctrl_already_down {
+        inputs.push(key_event(VK_CONTROL, true));
+    }
+
+    let ok = send_events(&mut inputs);
+    if !ok {
+        release_paste_keys();
+    }
+    ok
 }
 
 #[cfg(test)]

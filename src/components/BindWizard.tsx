@@ -9,15 +9,20 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ACTION_GROUPS, ACTION_OPTIONS, actionLabel } from "../lib/actions";
-import { loadAppIconSrc } from "../lib/appIcons";
+import { loadAppIconSrc, loadUrlIconSrc } from "../lib/appIcons";
+import { isReservedDirectCombo } from "../lib/hotkeyCapture";
 import type { ActionId, Binding, BindingType } from "../lib/types";
 import type { AppEntry } from "./AppSearch";
 
 export interface BindWizardProps {
   keyId: string;
   initial?: Binding;
+  /** Preselect a type when binding an empty key from the context menu. */
+  preferredType?: BindingType;
+  /** Current direct-hotkey modifier (e.g. `Ctrl`) — used to warn about system shortcuts. */
+  directModifier?: string;
   onClose: () => void;
-  onSaved: () => void | Promise<void>;
+  onSaved: (note?: string | null) => void | Promise<void>;
 }
 
 const TYPE_OPTIONS: { id: BindingType; label: string; desc: string }[] = [
@@ -26,6 +31,15 @@ const TYPE_OPTIONS: { id: BindingType; label: string; desc: string }[] = [
   { id: "url", label: "网页", desc: "浏览器打开链接" },
   { id: "action", label: "内置操作", desc: "一点 / Windows 设置 / 系统工具" },
 ];
+
+function looksLikeHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 function fileBaseName(path: string): string {
   const parts = path.replace(/[/\\]+$/, "").split(/[/\\]/);
@@ -57,8 +71,16 @@ function defaultTitle(
   }
 }
 
-export function BindWizard({ keyId, initial, onClose, onSaved }: BindWizardProps) {
-  const [type, setType] = useState<BindingType>(initial?.type ?? "app");
+export function BindWizard({
+  keyId,
+  initial,
+  preferredType,
+  directModifier = "Ctrl",
+  onClose,
+  onSaved,
+}: BindWizardProps) {
+  const editing = Boolean(initial);
+  const [type, setType] = useState<BindingType>(initial?.type ?? preferredType ?? "app");
   const [path, setPath] = useState(initial?.path ?? "");
   const [url, setUrl] = useState(initial?.url ?? "");
   const [action, setAction] = useState<ActionId | "">(initial?.action ?? "clipboard");
@@ -80,6 +102,7 @@ export function BindWizard({ keyId, initial, onClose, onSaved }: BindWizardProps
   const [appListOpen, setAppListOpen] = useState(false);
   /** path → icon img src (asset URL) */
   const [iconSrc, setIconSrc] = useState<Record<string, string>>({});
+  const [urlIcon, setUrlIcon] = useState<string | null>(null);
   const appSearchRef = useRef<HTMLInputElement>(null);
   const comboboxRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -91,6 +114,8 @@ export function BindWizard({ keyId, initial, onClose, onSaved }: BindWizardProps
     [type, path, url, action, selectedAppName],
   );
   const displayTitle = titleTouched ? title : autoTitle;
+  const reservedDirect = isReservedDirectCombo(directModifier, keyId);
+  const reservedCombo = `${directModifier.trim()}+${keyId.toUpperCase()}`;
 
   const runAppSearch = useCallback(async (q: string) => {
     setAppsLoading(true);
@@ -103,6 +128,23 @@ export function BindWizard({ keyId, initial, onClose, onSaved }: BindWizardProps
       setAppsLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (type !== "url" || !looksLikeHttpUrl(url)) {
+      setUrlIcon(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void loadUrlIconSrc(url.trim()).then((src) => {
+        if (!cancelled) setUrlIcon(src);
+      });
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [type, url]);
 
   // Load shell icons for visible results (+ currently selected path)
   useEffect(() => {
@@ -232,8 +274,8 @@ export function BindWizard({ keyId, initial, onClose, onSaved }: BindWizardProps
       title: displayTitle.trim(),
     };
     try {
-      await invoke("set_binding", { binding });
-      await onSaved();
+      const note = await invoke<string | null>("set_binding", { binding });
+      await onSaved(note);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -267,7 +309,7 @@ export function BindWizard({ keyId, initial, onClose, onSaved }: BindWizardProps
         onClick={(e) => e.stopPropagation()}
       >
         <header className="wizard__header">
-          <h2 id="wizard-title">绑定键位 {keyId}</h2>
+          <h2 id="wizard-title">{editing ? `编辑键位 ${keyId}` : `绑定键位 ${keyId}`}</h2>
           <button type="button" className="wizard__close" onClick={onClose} aria-label="关闭">
             ×
           </button>
@@ -508,14 +550,19 @@ export function BindWizard({ keyId, initial, onClose, onSaved }: BindWizardProps
           {type === "url" && (
             <div className="wizard__field">
               <label htmlFor="bind-url">网址</label>
-              <input
-                id="bind-url"
-                type="url"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://example.com"
-                autoFocus
-              />
+              <div className="wizard__row">
+                <span className="wizard__url-icon" aria-hidden>
+                  {urlIcon ? <img src={urlIcon} alt="" /> : "🌐"}
+                </span>
+                <input
+                  id="bind-url"
+                  type="url"
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  placeholder="https://example.com"
+                  autoFocus
+                />
+              </div>
             </div>
           )}
 
@@ -572,6 +619,12 @@ export function BindWizard({ keyId, initial, onClose, onSaved }: BindWizardProps
             />
           </div>
 
+            {reservedDirect ? (
+              <p className="wizard__hint">
+                {reservedCombo} 是系统快捷键（复制/粘贴/撤销等）。绑定会保存，但不会注册全局直达，以免按键失灵。仍可从面板点击或按该键使用；若需要直达，请在设置中把修饰键改成
+                Alt。
+              </p>
+            ) : null}
             {error ? <p className="wizard__error">{error}</p> : null}
           </div>
 
@@ -590,7 +643,7 @@ export function BindWizard({ keyId, initial, onClose, onSaved }: BindWizardProps
               取消
             </button>
             <button type="submit" className="primary" disabled={!canSubmit() || saving}>
-              {saving ? "保存中…" : "确认绑定"}
+              {saving ? "保存中…" : editing ? "保存" : "确认绑定"}
             </button>
           </footer>
         </form>

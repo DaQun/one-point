@@ -21,6 +21,25 @@ pub struct TrayState {
     pub icon: Mutex<Option<TrayIcon>>,
 }
 
+/// Taskbar / Alt-Tab icon. A 32px asset is upscaled and looks muddy at 150–175% DPI;
+/// give Windows a 128px bitmap so it can scale down.
+pub fn apply_window_icon(app: &AppHandle) {
+    const ICON_PNG: &[u8] = include_bytes!("../../icons/128x128.png");
+    let Ok(icon) = Image::from_bytes(ICON_PNG) else {
+        hotkeys::debug_log("apply_window_icon: 解析 128x128.png 失败");
+        return;
+    };
+    let Some(main) = app.get_webview_window("main") else {
+        hotkeys::debug_log("apply_window_icon: main window missing");
+        return;
+    };
+    if let Err(e) = main.set_icon(icon) {
+        hotkeys::debug_log(&format!("apply_window_icon failed: {e}"));
+    } else {
+        hotkeys::debug_log("apply_window_icon ok (128px)");
+    }
+}
+
 /// Create tray icon + menu, and store the icon in `TrayState` so it is not dropped.
 pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
     hotkeys::debug_log("setup_tray start");
@@ -103,9 +122,8 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
 }
 
 fn load_tray_icon(_app: &AppHandle) -> Result<Image<'static>, String> {
-    // Use a solid high-contrast tray icon (old 32x32.png is mostly transparent
-    // and effectively invisible on light Windows taskbars).
-    const ICON_PNG: &[u8] = include_bytes!("../../icons/tray-32.png");
+    // 64px: 32px is upscaled on 150–175% DPI trays and looks muddy.
+    const ICON_PNG: &[u8] = include_bytes!("../../icons/tray-64.png");
     Image::from_bytes(ICON_PNG).map_err(|e| format!("解析内置托盘图标失败: {e}"))
 }
 
@@ -124,30 +142,43 @@ fn reregister_from_state(app: &AppHandle) {
         Err(e) => {
             let msg = format!("配置锁失败，无法重注册热键: {e}");
             hotkeys::debug_log(&msg);
-            show_tray_message(app, MessageDialogKind::Error, &msg);
+            show_message(app, MessageDialogKind::Error, &msg);
             return;
         }
     };
     match HotkeyManager::register_all(app, &config) {
-        Ok(()) => {
-            show_tray_message(
-                app,
-                MessageDialogKind::Info,
-                "热键已重新注册。若仍无效，请检查是否与输入法或其他软件冲突。",
-            );
+        Ok(attempts) => {
+            hotkeys::log_unregistered(&attempts);
+            match hotkeys::unregistered_summary(&attempts) {
+                Some(partial) => show_message(app, MessageDialogKind::Warning, &partial),
+                None => show_message(app, MessageDialogKind::Info, "热键已重新注册，全部生效。"),
+            }
         }
-        Err(e) => {
-            show_tray_message(app, MessageDialogKind::Error, &e);
-        }
+        Err(e) => show_message(app, MessageDialogKind::Error, &e),
     }
 }
 
-fn show_tray_message(app: &AppHandle, kind: MessageDialogKind, message: &str) {
+/// Non-blocking message dialog — the only channel that reaches a user who just
+/// lost their summon key.
+pub fn show_message(app: &AppHandle, kind: MessageDialogKind, message: &str) {
     app.dialog()
         .message(message)
         .title("一点")
         .kind(kind)
         .show(|_| {});
+}
+
+/// Passive hint on the tray icon, for problems that should not interrupt the user.
+pub fn set_tooltip(app: &AppHandle, text: &str) {
+    let Some(state) = app.try_state::<TrayState>() else {
+        return;
+    };
+    let Ok(guard) = state.icon.lock() else {
+        return;
+    };
+    if let Some(icon) = guard.as_ref() {
+        let _ = icon.set_tooltip(Some(text));
+    }
 }
 
 /// Optional accessor (for future use).

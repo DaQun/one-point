@@ -3,7 +3,6 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open as shellOpen } from "@tauri-apps/plugin-shell";
 import { ClipboardPanel } from "./components/ClipboardPanel";
 import { DraftPanel } from "./components/DraftPanel";
 import { PinView } from "./components/PinView";
@@ -13,7 +12,7 @@ import { PanelPage } from "./pages/PanelPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { applyAppearance } from "./lib/appearance";
 import type { AppConfig } from "./lib/types";
-import { checkForUpdates, type UpdateInfo } from "./lib/update";
+import appIcon from "./assets/app-icon.png";
 import "./App.css";
 
 type View = "panel" | "settings" | "clipboard" | "screenshot" | "draft" | string;
@@ -36,8 +35,16 @@ function isTopbarControl(target: EventTarget | null): boolean {
   );
 }
 
+function currentWindowLabel(): string {
+  try {
+    return getCurrentWindow().label;
+  } catch {
+    return "main";
+  }
+}
+
 function App() {
-  const windowLabel = getCurrentWindow().label;
+  const windowLabel = currentWindowLabel();
   if (windowLabel === "screenshot") {
     return <ScreenshotOverlay />;
   }
@@ -51,7 +58,6 @@ function MainApp() {
   const [view, setView] = useState<View>("panel");
   const [showFirstRun, setShowFirstRun] = useState(false);
   const [openSearchToken, setOpenSearchToken] = useState(0);
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const suppressBlurHideRef = useRef(false);
   const hideOnBlurRef = useRef(true);
   const shownAtRef = useRef(Date.now());
@@ -72,15 +78,6 @@ function MainApp() {
         if (cancelled) return;
         hideOnBlurRef.current = cfg.settings.hide_on_blur !== false;
         applyAppearance(cfg.theme, cfg.accent);
-        if (cfg.settings.auto_check_updates !== false) {
-          try {
-            const info = await checkForUpdates();
-            if (!cancelled && info) setUpdate(info);
-          } catch (e) {
-            // Update feed unavailable — silently skip this round.
-            console.warn("checkForUpdates failed", e);
-          }
-        }
       } catch {
         /* keep defaults */
       }
@@ -99,25 +96,33 @@ function MainApp() {
   useEffect(() => {
     let unlistenNav: (() => void) | undefined;
     let unlistenShown: (() => void) | undefined;
-    listen<NavigatePayload>("navigate", (event) => {
-      const next = event.payload?.view;
-      if (typeof next === "string" && next.length > 0) {
-        setView(next);
-      }
-    }).then((fn) => {
-      unlistenNav = fn;
-    });
-    listen("panel-shown", () => {
-      shownAtRef.current = Date.now();
-      setView("panel");
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          window.dispatchEvent(new Event("resize"));
-        });
+    try {
+      listen<NavigatePayload>("navigate", (event) => {
+        const next = event.payload?.view;
+        if (typeof next === "string" && next.length > 0) {
+          setView(next);
+        }
+      }).then((fn) => {
+        unlistenNav = fn;
+      }).catch(() => {
+        /* browser preview without Tauri */
       });
-    }).then((fn) => {
-      unlistenShown = fn;
-    });
+      listen("panel-shown", () => {
+        shownAtRef.current = Date.now();
+        setView("panel");
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            window.dispatchEvent(new Event("resize"));
+          });
+        });
+      }).then((fn) => {
+        unlistenShown = fn;
+      }).catch(() => {
+        /* browser preview without Tauri */
+      });
+    } catch {
+      /* browser preview without Tauri */
+    }
     return () => {
       unlistenNav?.();
       unlistenShown?.();
@@ -125,30 +130,61 @@ function MainApp() {
   }, []);
 
   useEffect(() => {
-    const win = getCurrentWindow();
     let unlisten: (() => void) | undefined;
-    win.onFocusChanged(({ payload: focused }) => {
-      if (focused) {
-        if (blurTimerRef.current) {
-          clearTimeout(blurTimerRef.current);
-          blurTimerRef.current = null;
-        }
-        return;
+    let cancelled = false;
+
+    const cancelHide = () => {
+      if (blurTimerRef.current) {
+        clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = null;
       }
+    };
+
+    const scheduleHide = () => {
       if (!hideOnBlurRef.current || suppressBlurHideRef.current) return;
       if (Date.now() - shownAtRef.current < SHOW_GRACE_MS) return;
-      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+      cancelHide();
       blurTimerRef.current = setTimeout(() => {
         blurTimerRef.current = null;
-        if (suppressBlurHideRef.current || document.hasFocus()) return;
+        if (suppressBlurHideRef.current) return;
         void invoke("hide_panel").catch(console.error);
       }, BLUR_HIDE_DELAY_MS);
-    }).then((fn) => {
-      unlisten = fn;
-    });
+    };
+
+    const onWindowBlur = () => scheduleHide();
+    const onWindowFocus = () => cancelHide();
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("focus", onWindowFocus);
+
+    try {
+      const win = getCurrentWindow();
+      win
+        .onFocusChanged(({ payload: focused }) => {
+          if (focused) {
+            cancelHide();
+            return;
+          }
+          scheduleHide();
+        })
+        .then((fn) => {
+          if (cancelled) {
+            fn();
+            return;
+          }
+          unlisten = fn;
+        })
+        .catch(() => {
+          /* browser preview without Tauri */
+        });
+    } catch {
+      /* browser preview without Tauri */
+    }
     return () => {
+      cancelled = true;
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("focus", onWindowFocus);
       unlisten?.();
-      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+      cancelHide();
     };
   }, []);
 
@@ -186,16 +222,12 @@ function MainApp() {
     void invoke("drag_main_window").catch(console.error);
   }, []);
 
-  const onOpenRelease = useCallback((url: string) => {
-    void shellOpen(url).catch(console.error);
-  }, []);
-
   return (
     <main className={`container app-shell kf-shell${isPanel ? " kf-shell--home" : ""}`}>
       <header className="kf-topbar" onMouseDown={onTopbarMouseDown}>
         <div className="kf-topbar__brand">
           <span className="kf-topbar__logo" aria-hidden>
-            一
+            <img src={appIcon} alt="" />
           </span>
           <span className="kf-topbar__name">一点</span>
           <span className="kf-topbar__badge">Win</span>
@@ -263,22 +295,6 @@ function MainApp() {
         <FirstRunBanner onDismiss={dismissFirstRun} onOpenSettings={openSettings} />
       ) : null}
 
-      {update && isPanel ? (
-        <div className="update-banner" role="status">
-          <span className="update-banner__text">
-            发现新版本 v{update.latest}（当前 v{update.current}）
-          </span>
-          <div className="update-banner__actions">
-            <button type="button" onClick={() => onOpenRelease(update.pageUrl)}>
-              查看更新
-            </button>
-            <button type="button" onClick={() => setUpdate(null)}>
-              忽略
-            </button>
-          </div>
-        </div>
-      ) : null}
-
       <div className="kf-body">
         {view === "settings" ? (
           <SettingsPage
@@ -305,7 +321,6 @@ function MainApp() {
           <PanelPage
             active={isPanel}
             onSuppressBlurHideChange={onSuppressBlurHideChange}
-            onOpenSettings={openSettings}
             onOpenClipboard={openClipboard}
             onOpenScreenshot={openScreenshot}
             openSearchToken={openSearchToken}

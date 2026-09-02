@@ -179,6 +179,115 @@ pub fn combo_string(modifier: &str, key: &str) -> String {
     format!("{}+{}", modifier.trim(), key.trim())
 }
 
+/// Ctrl / Alt / Win, ignoring Shift (Ctrl+Shift+C is still a system combo).
+fn primary_mods(mods: Modifiers) -> (bool, bool, bool) {
+    (mods.ctrl(), mods.alt(), mods.contains(Modifiers::SUPER))
+}
+
+/// Direct-binding combos that must not be registered globally.
+///
+/// Default modifier is Ctrl: binding `C` would otherwise steal Copy, `V` Paste,
+/// `A` Select-all, `Z` Undo — which users experience as "keys stopped working".
+pub fn is_reserved_direct_combo(mods: Modifiers, code: Code) -> bool {
+    let (ctrl, alt, win) = primary_mods(mods);
+    if ctrl && !alt && !win {
+        return matches!(
+            code,
+            Code::KeyA
+                | Code::KeyC
+                | Code::KeyV
+                | Code::KeyX
+                | Code::KeyZ
+                | Code::KeyY
+                | Code::KeyS
+                | Code::KeyF
+                | Code::KeyW
+                | Code::KeyT
+                | Code::KeyN
+                | Code::KeyO
+                | Code::KeyP
+                | Code::KeyR
+                | Code::KeyL
+                | Code::KeyD
+                | Code::KeyH
+        );
+    }
+    if win && !ctrl && !alt {
+        return matches!(
+            code,
+            Code::KeyA
+                | Code::KeyC
+                | Code::KeyD
+                | Code::KeyE
+                | Code::KeyF
+                | Code::KeyG
+                | Code::KeyH
+                | Code::KeyI
+                | Code::KeyK
+                | Code::KeyL
+                | Code::KeyM
+                | Code::KeyN
+                | Code::KeyP
+                | Code::KeyR
+                | Code::KeyS
+                | Code::KeyU
+                | Code::KeyV
+                | Code::KeyW
+                | Code::KeyX
+                | Code::Space
+                | Code::Tab
+                | Code::Digit1
+                | Code::Digit2
+                | Code::Digit3
+                | Code::Digit4
+                | Code::Digit5
+                | Code::Digit6
+                | Code::Digit7
+                | Code::Digit8
+                | Code::Digit9
+        );
+    }
+    if alt && !ctrl && !win {
+        return matches!(code, Code::F4 | Code::Tab | Code::Escape | Code::Enter);
+    }
+    false
+}
+
+/// Summon combos that would break the OS (copy/paste, lock screen, close window).
+///
+/// `Alt+Space` / `Ctrl+Space` are allowed — they are the intended launcher keys
+/// (window menu / IME conflicts are documented, not keyboard-freeze bugs).
+pub fn is_reserved_summon_combo(mods: Modifiers, code: Code) -> bool {
+    let (ctrl, alt, win) = primary_mods(mods);
+    if ctrl && !alt && !win {
+        return matches!(
+            code,
+            Code::KeyA | Code::KeyC | Code::KeyV | Code::KeyX | Code::KeyZ | Code::KeyY
+        );
+    }
+    if win && !ctrl && !alt {
+        return matches!(code, Code::KeyL | Code::KeyD);
+    }
+    if alt && !ctrl && !win {
+        return matches!(code, Code::F4 | Code::Tab);
+    }
+    false
+}
+
+/// Parse `combo` and test it as a direct-binding reservation.
+pub fn combo_is_reserved_direct(combo: &str) -> bool {
+    parse_hotkey(combo)
+        .map(|(m, c)| is_reserved_direct_combo(m, c))
+        .unwrap_or(false)
+}
+
+/// Parse `combo` and test it as a summon reservation.
+pub fn combo_is_reserved_summon(combo: &str) -> bool {
+    parse_hotkey(combo)
+        .map(|(m, c)| is_reserved_summon_combo(m, c))
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,5 +332,48 @@ mod tests {
         assert_eq!(parse_hotkey("Ctrl+1").unwrap().1, Code::Digit1);
         assert_eq!(parse_hotkey("Ctrl+-").unwrap().1, Code::Minus);
         assert_eq!(parse_hotkey("Ctrl+=").unwrap().1, Code::Equal);
+    }
+
+    #[test]
+    fn reserved_direct_steals_copy_paste_undo() {
+        assert!(combo_is_reserved_direct("Ctrl+C"));
+        assert!(combo_is_reserved_direct("Ctrl+V"));
+        assert!(combo_is_reserved_direct("Ctrl+X"));
+        assert!(combo_is_reserved_direct("Ctrl+A"));
+        assert!(combo_is_reserved_direct("Ctrl+Z"));
+        assert!(combo_is_reserved_direct("ctrl+shift+c"));
+    }
+
+    #[test]
+    fn reserved_direct_allows_uncommon_ctrl_letters() {
+        assert!(!combo_is_reserved_direct("Ctrl+G"));
+        assert!(!combo_is_reserved_direct("Ctrl+B"));
+        assert!(!combo_is_reserved_direct("Ctrl+K"));
+        assert!(!combo_is_reserved_direct("Ctrl+M"));
+        assert!(!combo_is_reserved_direct("Ctrl+1"));
+    }
+
+    #[test]
+    fn reserved_direct_allows_ctrl_alt_combos() {
+        // Two modifiers are a reasonable launcher combo and are not OS defaults.
+        assert!(!combo_is_reserved_direct("Ctrl+Alt+C"));
+        assert!(!combo_is_reserved_direct("Ctrl+Alt+V"));
+    }
+
+    #[test]
+    fn reserved_direct_blocks_win_lock_and_alt_f4() {
+        assert!(combo_is_reserved_direct("Win+L"));
+        assert!(combo_is_reserved_direct("Super+L"));
+        assert!(combo_is_reserved_direct("Win+D"));
+        assert!(combo_is_reserved_direct("Alt+F4"));
+    }
+
+    #[test]
+    fn reserved_summon_allows_launcher_defaults() {
+        assert!(!combo_is_reserved_summon("Alt+Space"));
+        assert!(!combo_is_reserved_summon("Ctrl+Space"));
+        assert!(combo_is_reserved_summon("Ctrl+C"));
+        assert!(combo_is_reserved_summon("Win+L"));
+        assert!(combo_is_reserved_summon("Alt+F4"));
     }
 }

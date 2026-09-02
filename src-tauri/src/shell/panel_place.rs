@@ -23,7 +23,11 @@ pub struct PlaceRect {
 }
 
 /// First monitor whose bounds contain the cursor (physical pixels).
-pub fn monitor_containing(monitors: &[MonitorRect], cursor_x: i32, cursor_y: i32) -> Option<MonitorRect> {
+pub fn monitor_containing(
+    monitors: &[MonitorRect],
+    cursor_x: i32,
+    cursor_y: i32,
+) -> Option<MonitorRect> {
     monitors.iter().copied().find(|m| {
         let right = m.x.saturating_add(m.width as i32);
         let bottom = m.y.saturating_add(m.height as i32);

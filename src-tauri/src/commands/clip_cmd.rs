@@ -116,9 +116,7 @@ pub fn copy_clip_files(runtime: State<'_, ClipRuntime>, id: String) -> Result<()
             .ok_or_else(|| format!("未找到剪贴项: {id}"))?
     };
     let paths: Vec<String> = match item.kind {
-        ClipKind::Image => vec![item
-            .image_path
-            .ok_or_else(|| "图片路径为空".to_string())?],
+        ClipKind::Image => vec![item.image_path.ok_or_else(|| "图片路径为空".to_string())?],
         ClipKind::File => item
             .file_paths
             .filter(|p| !p.is_empty())
@@ -132,10 +130,7 @@ pub fn copy_clip_files(runtime: State<'_, ClipRuntime>, id: String) -> Result<()
 
 /// Write arbitrary text to the system clipboard (used by text transforms).
 #[tauri::command]
-pub fn copy_text_to_clipboard(
-    runtime: State<'_, ClipRuntime>,
-    text: String,
-) -> Result<(), String> {
+pub fn copy_text_to_clipboard(runtime: State<'_, ClipRuntime>, text: String) -> Result<(), String> {
     if text.is_empty() {
         return Err("内容为空".into());
     }
@@ -154,9 +149,8 @@ pub fn reveal_in_explorer(path: String) -> Result<(), String> {
     #[cfg(windows)]
     {
         // No shell involved: explorer receives /select,<path> as one argument.
-        std::process::Command::new("explorer")
-            .arg(format!("/select,{p}"))
-            .spawn()
+        let select = format!("/select,{p}");
+        crate::shell::spawn_detached("explorer", &[&select])
             .map_err(|e| format!("打开资源管理器失败: {e}"))?;
         Ok(())
     }

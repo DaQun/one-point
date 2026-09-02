@@ -7,7 +7,7 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { actionGlyph } from "../lib/actions";
-import { loadAppIconSrc } from "../lib/appIcons";
+import { iconRefForSearchHit, iconRefKey, loadIconSrc } from "../lib/appIcons";
 import type { ActionId, BindingType } from "../lib/types";
 
 export interface AppEntry {
@@ -57,14 +57,6 @@ function hitKey(hit: SearchHit, index: number): string {
     hit.url ?? "",
     String(index),
   ].join("|");
-}
-
-function iconPathForHit(hit: SearchHit): string | null {
-  const path = hit.path?.trim();
-  if (!path) return null;
-  if (hit.kind === "clip") return null;
-  if (hit.binding_type === "url" || hit.binding_type === "action") return null;
-  return path;
 }
 
 function fallbackGlyph(hit: SearchHit): string {
@@ -130,11 +122,12 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
   useEffect(() => {
     let cancelled = false;
     for (const hit of results) {
-      const path = iconPathForHit(hit);
-      if (!path) continue;
-      void loadAppIconSrc(path).then((src) => {
+      const ref = iconRefForSearchHit(hit);
+      if (!ref) continue;
+      const key = iconRefKey(ref);
+      void loadIconSrc(ref).then((src) => {
         if (cancelled || !src) return;
-        setIconSrc((prev) => (prev[path] ? prev : { ...prev, [path]: src }));
+        setIconSrc((prev) => (prev[key] ? prev : { ...prev, [key]: src }));
       });
     }
     return () => {
@@ -234,8 +227,8 @@ export function AppSearch({ onBack, onError }: AppSearchProps) {
       ) : (
         <ul id="app-search-results" className="app-search-list" role="listbox">
           {results.map((hit, i) => {
-            const path = iconPathForHit(hit);
-            const icon = path ? iconSrc[path] : null;
+            const ref = iconRefForSearchHit(hit);
+            const icon = ref ? iconSrc[iconRefKey(ref)] : null;
             return (
               <li key={hitKey(hit, i)}>
                 <button

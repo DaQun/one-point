@@ -1,11 +1,10 @@
-use std::process::Command;
-
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::core::model::{ActionId, Binding, BindingType};
 use crate::core::recent_io;
 use crate::shell::app_toggle;
 use crate::shell::hotkeys;
+use crate::shell::open_detached;
 use crate::AppState;
 
 /// Navigate payload for frontend view routing.
@@ -50,21 +49,15 @@ fn action_open_target(action: &ActionId) -> Option<&'static str> {
         ActionId::Notepad => Some("notepad"),
         ActionId::ControlPanel => Some("control"),
         ActionId::Explorer => Some("explorer"),
-        ActionId::Clipboard | ActionId::Screenshot | ActionId::ScreenshotDelay | ActionId::Draft => None,
+        ActionId::Clipboard
+        | ActionId::Screenshot
+        | ActionId::ScreenshotDelay
+        | ActionId::Draft => None,
     }
 }
 
 fn open_target(target: &str) -> Result<(), String> {
-    // Prefer shell `start` for URI schemes (ms-settings:) and bare app names.
-    if target.contains(':') || !target.contains(['\\', '/']) {
-        let status = Command::new("cmd")
-            .args(["/C", "start", "", target])
-            .spawn()
-            .map_err(|e| format!("无法打开: {e}"))?;
-        let _ = status; // detached
-        return Ok(());
-    }
-    open::that(target).map_err(|e| format!("无法打开: {e}"))
+    open_detached::open_detached(target)
 }
 
 fn launch_app(path: &str) -> Result<(), String> {

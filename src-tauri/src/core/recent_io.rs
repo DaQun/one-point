@@ -2,11 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::core::config_io::config_dir;
 use crate::core::actions;
-use crate::core::model::{
-    Binding, BindingType, RecentLaunch, RecentLaunchKind, RecentLaunchStore,
-};
+use crate::core::config_io::config_dir;
+use crate::core::model::{Binding, BindingType, RecentLaunch, RecentLaunchKind, RecentLaunchStore};
 use crate::AppState;
 
 const MAX_RECENT_ITEMS: usize = 8;

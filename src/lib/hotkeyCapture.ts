@@ -139,3 +139,83 @@ export function eventToModifierString(e: KeyboardEvent): string | null {
 
   return null;
 }
+
+/** Keep in sync with Rust `is_reserved_direct_combo` in hotkey_parse.rs. */
+const CTRL_RESERVED_KEYS = new Set([
+  "A",
+  "C",
+  "V",
+  "X",
+  "Z",
+  "Y",
+  "S",
+  "F",
+  "W",
+  "T",
+  "N",
+  "O",
+  "P",
+  "R",
+  "L",
+  "D",
+  "H",
+]);
+
+const WIN_RESERVED_KEYS = new Set([
+  "A",
+  "C",
+  "D",
+  "E",
+  "F",
+  "G",
+  "H",
+  "I",
+  "K",
+  "L",
+  "M",
+  "N",
+  "P",
+  "R",
+  "S",
+  "U",
+  "V",
+  "W",
+  "X",
+  "SPACE",
+  "TAB",
+  "1",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6",
+  "7",
+  "8",
+  "9",
+]);
+
+const ALT_RESERVED_KEYS = new Set(["F4", "TAB", "ESCAPE", "ESC", "ENTER"]);
+
+function splitModifierTokens(modifier: string): string[] {
+  return modifier
+    .split("+")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * Direct-binding combos that must not be registered globally (Copy/Paste/Lock…).
+ * Binding still works from the panel.
+ */
+export function isReservedDirectCombo(modifier: string, key: string): boolean {
+  const tokens = splitModifierTokens(modifier);
+  const ctrl = tokens.some((t) => t === "ctrl" || t === "control");
+  const alt = tokens.includes("alt");
+  const win = tokens.some((t) => t === "super" || t === "win" || t === "meta" || t === "windows");
+  const k = key.trim().toUpperCase();
+  if (!k) return false;
+  if (ctrl && !alt && !win) return CTRL_RESERVED_KEYS.has(k);
+  if (win && !ctrl && !alt) return WIN_RESERVED_KEYS.has(k);
+  if (alt && !ctrl && !win) return ALT_RESERVED_KEYS.has(k);
+  return false;
+}

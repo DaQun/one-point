@@ -58,8 +58,6 @@ export interface GeneralSettings {
   clipboard_ignore_apps?: string[];
   /** "auto" pastes back to the previous app; "copy_only" only updates the clipboard. */
   clipboard_paste_mode?: string;
-  /** Check the update feed for a newer version at startup. Default true. */
-  auto_check_updates?: boolean;
   /** Screenshot confirm action: "copy" = copy only, "copy_save" = also save. */
   screenshot_confirm_action?: string;
 }
@@ -118,7 +116,6 @@ export function defaultAppConfigV1(): AppConfig {
         "rustdesk.exe",
       ],
       clipboard_paste_mode: "auto",
-      auto_check_updates: true,
     },
   };
 }

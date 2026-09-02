@@ -33,7 +33,7 @@ pub fn icon_png_path(file_path: &str) -> Result<PathBuf, String> {
     Ok(out)
 }
 
-fn icon_cache_dir() -> PathBuf {
+pub(crate) fn icon_cache_dir() -> PathBuf {
     config_io::config_dir().join("icons")
 }
 

@@ -30,6 +30,14 @@ killStyle.textContent = `
   left: -99999px !important;
   pointer-events: none !important;
 }
+.kf-dock__footer-actions,
+.kf-icon-btn {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+}
 `;
 document.head.appendChild(killStyle);
 

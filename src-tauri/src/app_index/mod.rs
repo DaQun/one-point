@@ -1,5 +1,6 @@
 //! Application index: scan, cache, rank, and unified search.
 
+pub mod favicon;
 pub mod icon;
 pub mod scan;
 pub mod search;
@@ -12,9 +13,7 @@ use pinyin::ToPinyin;
 use serde::{Deserialize, Serialize};
 
 pub use scan::resolve_lnk_target;
-pub use search::{
-    unified_search, ClipNeedle, SearchHit, SearchKind, UnifiedSearchSource,
-};
+pub use search::{unified_search, ClipNeedle, SearchHit, SearchKind, UnifiedSearchSource};
 
 use crate::core::config_io;
 
@@ -70,9 +69,7 @@ pub fn filter_apps_limit(apps: &[AppEntry], query: &str, limit: usize) -> Vec<Ap
     }
     let mut scored: Vec<(i32, &AppEntry)> = apps
         .iter()
-        .filter_map(|a| {
-            search::score_fields(&a.name, &a.keywords, &a.path, q).map(|s| (s, a))
-        })
+        .filter_map(|a| search::score_fields(&a.name, &a.keywords, &a.path, q).map(|s| (s, a)))
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
     scored

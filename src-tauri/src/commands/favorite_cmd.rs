@@ -1,10 +1,10 @@
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, State};
 
 use crate::core::model::{ActionId, BindingType, RecentLaunch, RecentLaunchKind};
 use crate::core::{favorite_io, recent_io};
+use crate::shell::open_detached;
 use crate::{commands::launch_cmd, AppState};
 
 fn lock_err(e: impl std::fmt::Display) -> String {
@@ -19,13 +19,7 @@ fn now_ms() -> u64 {
 }
 
 fn open_target(target: &str) -> Result<(), String> {
-    if target.trim().is_empty() {
-        return Err("目标不能为空".into());
-    }
-    match Command::new(target).spawn() {
-        Ok(_) => Ok(()),
-        Err(_) => open::that(target).map_err(|e| format!("无法打开: {e}")),
-    }
+    open_detached::open_detached(target)
 }
 
 fn record_recent(app: &AppHandle, state: &AppState, mut item: RecentLaunch) {
@@ -41,7 +35,10 @@ pub fn get_favorites(
 ) -> Result<Vec<RecentLaunch>, String> {
     let limit = limit.unwrap_or(4).clamp(1, 12);
     let mut items = {
-        let guard = state.favorites.lock().map_err(lock_err)?;
+        let mut guard = state.favorites.lock().map_err(lock_err)?;
+        if favorite_io::compact_favorites(&mut guard) {
+            let _ = favorite_io::save_favorites(&guard);
+        }
         favorite_io::list_favorites(&guard, limit)
     };
 
@@ -166,14 +163,12 @@ pub(crate) fn launch_recent_item(
                 if url.is_empty() {
                     return Err("URL 为空".into());
                 }
-                open::that(url).map_err(|e| format!("无法打开: {e}"))?;
+                open_detached::open_detached(url)?;
                 record_recent(app, state, item);
                 Ok(())
             }
             Some(BindingType::Action) => {
-                let action: ActionId = item
-                    .action
-                    .ok_or_else(|| "内置操作为空".to_string())?;
+                let action: ActionId = item.action.ok_or_else(|| "内置操作为空".to_string())?;
                 launch_cmd::execute_action(app.clone(), action)?;
                 record_recent(app, state, item);
                 Ok(())

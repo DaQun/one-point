@@ -1,6 +1,6 @@
 import { useEffect, useState, type PointerEvent } from "react";
 import { actionGlyph } from "../lib/actions";
-import { loadAppIconSrc } from "../lib/appIcons";
+import { iconRefForBinding, iconRefKey, loadIconSrc } from "../lib/appIcons";
 import type { Binding } from "../lib/types";
 import { isBindableKey } from "../lib/keys";
 
@@ -57,16 +57,6 @@ function glyphClass(binding?: Binding): string {
   }
 }
 
-/** Paths that can resolve to a Windows shell icon. */
-function iconPathForBinding(binding?: Binding): string | null {
-  if (!binding) return null;
-  if (binding.type === "app" || binding.type === "folder") {
-    const p = binding.path?.trim();
-    return p || null;
-  }
-  return null;
-}
-
 export function KeyCell({
   keyId,
   displayLabel,
@@ -82,23 +72,24 @@ export function KeyCell({
   const filled = Boolean(binding);
   const title = filled ? truncateTitle(binding!.title || keyId) : "";
   const corner = displayLabel ?? keyId;
-  const filePath = iconPathForBinding(binding);
+  const iconRef = binding ? iconRefForBinding(binding) : null;
+  const iconKey = iconRef ? iconRefKey(iconRef) : "";
   const [iconSrc, setIconSrc] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!filePath) {
+    if (!iconRef) {
       setIconSrc(null);
       return;
     }
     let cancelled = false;
     setIconSrc(null);
-    void loadAppIconSrc(filePath).then((src) => {
+    void loadIconSrc(iconRef).then((src) => {
       if (!cancelled) setIconSrc(src);
     });
     return () => {
       cancelled = true;
     };
-  }, [filePath]);
+  }, [iconKey]);
 
   if (!bindable) {
     return (
@@ -141,7 +132,12 @@ export function KeyCell({
         <>
           {iconSrc ? (
             <span className="kf-key__glyph kf-key__glyph--icon">
-              <img src={iconSrc} alt="" draggable={false} />
+              <img
+                src={iconSrc}
+                alt=""
+                draggable={false}
+                onError={() => setIconSrc(null)}
+              />
             </span>
           ) : (
             <span className={`kf-key__glyph ${glyphClass(binding)}`}>

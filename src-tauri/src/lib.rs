@@ -8,6 +8,7 @@ pub mod shot;
 use std::sync::Mutex;
 
 use tauri::Manager;
+use tauri_plugin_dialog::MessageDialogKind;
 use tauri_plugin_global_shortcut::ShortcutState;
 
 use crate::clip::watcher::{start_watcher, ClipRuntime};
@@ -85,6 +86,8 @@ pub fn run() {
             // × 关闭 = 隐藏，禁止销毁 main（否则托盘再也打不开面板）
             hotkeys::install_main_close_to_hide(&handle);
 
+            tray::apply_window_icon(&handle);
+
             match tray::setup_tray(&handle) {
                 Ok(()) => {
                     eprintln!("[OnePoint/一点] 托盘图标已就绪（任务栏右下角 / ^ 隐藏图标区）");
@@ -103,10 +106,34 @@ pub fn run() {
                     .map(|g| g.clone())
                     .unwrap_or_else(|_| AppConfig::default_v1())
             };
-            if let Err(e) = HotkeyManager::register_all(&handle, &cfg) {
-                // Log only — app still starts; user can change hotkeys in settings
-                // or use tray「重新注册热键」.
-                eprintln!("[OnePoint/一点] 启动时热键注册失败: {e}");
+            match HotkeyManager::register_all(&handle, &cfg) {
+                Ok(attempts) => {
+                    hotkeys::log_unregistered(&attempts);
+                    let summon_lost = attempts
+                        .iter()
+                        .any(|a| a.is_blocking() && a.kind == "summon");
+                    let lost = attempts.iter().filter(|a| a.is_blocking()).count();
+                    if summon_lost {
+                        // No keyboard way back into the panel — interrupt to explain.
+                        if let Some(msg) = hotkeys::unregistered_summary(&attempts) {
+                            tray::show_message(&handle, MessageDialogKind::Warning, &msg);
+                        }
+                    } else if lost > 0 {
+                        // One optional direct key is not worth a dialog at every login.
+                        tray::set_tooltip(
+                            &handle,
+                            &format!("一点 — {lost} 个热键被占用（设置 → 热键）"),
+                        );
+                    }
+                }
+                Err(e) => {
+                    hotkeys::debug_log(&format!("启动时热键注册失败: {e}"));
+                    tray::show_message(
+                        &handle,
+                        MessageDialogKind::Error,
+                        &format!("{e}；可用托盘图标打开面板，并在设置中改键。"),
+                    );
+                }
             }
 
             // Apply always-on-top from config before first show.
@@ -121,6 +148,32 @@ pub fn run() {
                 if let Err(e) = crate::app_index::refresh_index() {
                     eprintln!("[OnePoint/一点] 应用索引刷新失败: {e}");
                 }
+            });
+
+            // Warm URL binding favicons so the panel can show site icons promptly.
+            let url_icons: Vec<String> = {
+                let state = handle.state::<AppState>();
+                state
+                    .config
+                    .lock()
+                    .ok()
+                    .map(|g| {
+                        g.bindings
+                            .iter()
+                            .filter(|b| b.binding_type == crate::core::model::BindingType::Url)
+                            .filter_map(|b| {
+                                b.url
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(|s| s.to_string())
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            std::thread::spawn(move || {
+                crate::app_index::favicon::prefetch_urls(&url_icons);
             });
 
             // Clipboard history watcher (poll sequence number → store → emit).
@@ -162,6 +215,7 @@ pub fn run() {
             commands::app_index_cmd::execute_search_hit,
             commands::app_index_cmd::refresh_app_index,
             commands::app_index_cmd::get_file_icon,
+            commands::app_index_cmd::get_url_icon,
             commands::app_index_cmd::launch_app_path,
             commands::clip_cmd::list_clips,
             commands::clip_cmd::toggle_favorite,

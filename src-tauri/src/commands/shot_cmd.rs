@@ -1120,12 +1120,11 @@ pub async fn copy_image_file_to_clipboard(path: String) -> Result<(), String> {
     // holding OpenClipboard); off the main thread so IPC keeps flowing.
     eprintln!("[OnePoint/一点] copy_image_file_to_clipboard start path={path}");
     let started = std::time::Instant::now();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        shot::copy_image_file_to_clipboard(&path)
-    })
-    .await
-    .map_err(|e| format!("剪贴板任务失败: {e}"))
-    .and_then(|inner| inner);
+    let result =
+        tauri::async_runtime::spawn_blocking(move || shot::copy_image_file_to_clipboard(&path))
+            .await
+            .map_err(|e| format!("剪贴板任务失败: {e}"))
+            .and_then(|inner| inner);
     eprintln!(
         "[OnePoint/一点] copy_image_file_to_clipboard done elapsed={:?} ok={}",
         started.elapsed(),
